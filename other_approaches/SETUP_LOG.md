@@ -151,14 +151,18 @@ minus the idle baseline). All runs are on the normalised shapes.
 - `python src/main_generate_mesh.py saved_models/model_state_dict.pth <pts.ply> --output <prefix>` → `<prefix>_pred_mesh.ply`.
 - Result: OK on all 3 (52–155 s, peak GPU up to 3.8 GB).
 
-### PPSurf — not working yet
-- `pps.py rec` with the pretrained 50NN model. Two fixes were needed to get it to run:
-  `--model.init_args.rec_batch_size 5000` (default 50000 → CUDA OOM on 4 GB; batch size does not change the result),
-  and points-only input (the model was trained without normals; a 6-column .xyz feeds normals as features).
-- Still fails: prints "No reconstruction" — the predicted occupancy never crosses 0, so marching cubes has nothing.
-  **It fails the same way on the repo's own bundled example** (`datasets/abc_minimal`), so the cause is this
-  environment (dependency versions), not our input. Next step: a dedicated env from the repo's `pps.yml`
-  (Python ≥3.11, conda pyg). Not done yet.
+### PPSurf — dedicated env `pps`
+- First attempt in the shared nn_torch2 env: needed `--model.init_args.rec_batch_size 5000` (default 50000 → CUDA OOM)
+  and points-only input (the 50NN model was trained without normals). It still printed "No reconstruction", even on
+  the repo's own example, so a dedicated env was built.
+- `mamba env create -f pps.yml` was **OOM-killed** while solving (6 channels, WSL has 3.6 GB RAM). Instead the same
+  package set and version constraints from `pps.yml` were installed via pip (`scripts/baselines/wsl_env_pps.sh`):
+  Python 3.11, torch 2.4.1+cu121, torch-cluster, Lightning 2, numpy 1, etc.
+- PyG pinned to **2.5.3**: that is what `pyg=2` resolves to on the conda `pyg` channel named in `pps.yml`. PyG 2.8
+  needs pyg-lib ≥0.6 for `voxel_grid` (no torch-2.4 wheel) → `ImportError`.
+- README example (`datasets/abc_minimal`) on **CPU**: the network now runs through. It fails only at the very end
+  because `configs/poco.yaml` sets `precision: 16-mixed`, which Lightning maps to bfloat16 on CPU (numpy cannot
+  convert it). On GPU this is fp16, so the real runs are done on GPU (last GPU batch).
 
 ### Shape As Points (optimisation-based)
 - No pretrained weights needed for the per-shape optimisation mode. Repo config `configs/optim_based/thingi.yaml`
@@ -177,10 +181,16 @@ minus the idle baseline). All runs are on the normalised shapes.
   `dataio.PointCloud` (mean-centre, uniform min/max scaling with keep_aspect_ratio=True).
 
 ### IGR (per-shape)
-- Repo `reconstruction/setup.conf` copied per shape with `input_path` → our `.npy` (xyz + normals), html plots off,
-  mesh resolution 512 → 256 (4 GB GPU). `run.py` prepends `./reconstruction/` to `--conf`, so the per-shape conf is
-  written into that folder. `--points_batch 16384` default > fandisk's 6475 points (sampling without replacement)
-  → **4096**. Epochs 100000 (repo default); a 5000-epoch smoke run was done first.
+- Repo `reconstruction/setup.conf` copied per shape with `input_path` → our `.npy` (xyz + normals), html plots off.
+  `run.py` prepends `./reconstruction/` to `--conf`, so the per-shape conf is written into that folder.
+- `--points_batch`: the default 16384 is larger than fandisk's 6475 points (sampling without replacement) → **4096**.
+- Epochs **100000** (repo default); a 5000-epoch smoke run was done first. Mesh resolution **512** (repo default).
+- `run.py` ignores `plot_frequency` and extracts a mesh at every checkpoint (every 1000 epochs). That would be about
+  100 extractions at 512³ per shape, so `checkpoint_frequency = 100000` (meshes at epoch 0 and 100000 only; training
+  unaffected).
+- Output goes to `IGR/exps/` (not `IGR/code/exps/`); the first runner looked in the wrong place.
+- Needed the `marching_cubes_lewiner` patch. Smoke run (5000 epochs): fandisk and cup34 meshes OK, in the input frame
+  (bbox offset 0.004).
 
 ### NeurCADRecon (per-shape, CAD-oriented)
 - Needed `torchinfo`, `numba`, `tensorboardX`.
@@ -202,8 +212,12 @@ minus the idle baseline). All runs are on the normalised shapes.
 - ~11 min of network inference for fandisk (CPU kd-tree patch queries dominate).
 
 ### POCO (pretrained, feed-forward)
-- Pretrained `ABC_3k_FKAConv_InterpAttentionKHeadsNet_None` (trained on Points2Surf-style ABC data) with the
-  README test command, `FamousTestNoiseFree` loader on our dataset folder, `--gen_resolution_global 256`.
+- Pretrained `ABC_3k_FKAConv_InterpAttentionKHeadsNet_None` (trained on Points2Surf-style ABC data),
+  `FamousTestNoiseFree` loader on our dataset folder, `--gen_resolution_global 256`.
+- README offers two commands for ABC/Famous. The default keeps only 3000 input points. The second
+  (`--manifold_points -1 --gen_subsample_manifold 3000 --gen_subsample_manifold_iter 10`) uses ALL points via
+  10 random 3k subsets. **The all-points variant is used**: our clouds have 6.5k–35k points, and our method uses all of
+  them. The first runs (default command) are superseded.
   `generate.py` writes next to the config, so the model folder is copied to a work dir per run.
 - Needed PyG 2.5 compatibility patches (see below). Fandisk: OK, 60 s, 3.9 GB GPU.
 
@@ -232,6 +246,50 @@ minus the idle baseline). All runs are on the normalised shapes.
 - Every output's bounding box is compared with the GT. NDC (grid coordinates) and SIREN (own [-1,1] frame) were
   wrong and are now mapped back. ConvONet, POCO, NKSR, SAP and PointTriNet match within 0.016.
 
+### Point2CAD (+ ParseNet segmentation) — env `p2c`
+- Authors' route is Docker or building PyMesh from source with apt packages. There is no Docker and no sudo here.
+  `scripts/baselines/wsl_env_p2c.sh` instead uses Python 3.7 (as in their Dockerfile) and **PyMesh's official prebuilt
+  wheel `pymesh2-0.3-cp37`** (GitHub release v0.3, not the commit 384ba882 they build), gmp/mpfr from conda-forge,
+  torch 1.13.1+cu117, and their `build/requirements.txt`. ParseNet's `src/` also needs lapsolver, lap, h5py,
+  transforms3d and ipdb (found with `check_imports.py`).
+- Pipeline (`run_neural.sh point2cad`, glue `scripts/baselines/p2c_io.py`):
+  - 10k-point random subsample (seed 0), the ABC/ParseNet setting.
+  - Point2CAD's `generate_segmentation.py`, run against the ParseNet code with the bundled
+    `parsenet_no_normals.pth`. This is the README demo; the with-normals path in that script cannot work (see
+    UPSTREAM_ISSUES).
+  - Labels attached to the original coordinates.
+  - `python -m point2cad.main` with defaults (seed 2023).
+  - The clipped mesh is mapped back from Point2CAD's PCA frame with its own functions.
+- Output = clipped surface patches; Point2CAD does not produce a watertight mesh.
+- Four fixes to `generate_segmentation.py` (UPSTREAM_ISSUES §11). ParseNet hard-codes CUDA, so segmentation needs
+  the GPU (last GPU batch).
+
+### DSE Meshing — env `dse` (TensorFlow 1.15)
+- `scripts/baselines/wsl_env_dse.sh`:
+  - Python 3.7, tensorflow-gpu 1.15.5 (PyPI), CUDA 10.0 + cuDNN 7.6 (conda-forge, no sudo). The GTX 1650 driver
+    runs the CUDA 10.0 runtime and `tf.test.is_gpu_available()` is True.
+  - numpy<1.19, scikit-learn (imported but not in the README).
+  - C++ `triangle_selection/postprocess` built with cmake (annoy submodule).
+- Pipeline = README/run.sh 4 stages unchanged, with the pretrained classifier + logmap models. Each stage processes all
+  `.xyz` in a hard-coded `data/test_data/` (which holds the authors' squirrel example), so every run uses a private copy
+  of the code with `pretrained_models` symlinked and only our shape.
+- Scale: no global normalisation needed (`RESIZE=True` normalises each local patch, as in training); `select.py`
+  scales the output back itself. The output vertices are exactly the input points (bbox offset 0.0).
+- Fixes (UPSTREAM_ISSUES §12):
+  - Hard-coded 10,000-point arrays → `n_points`.
+  - `Pool(64)` → `min(64, cpu_count)`.
+  - `select.py` shadows the stdlib `select` module → run via `runpy`.
+- Result: fandisk OK (92 s, 12,939 faces; not watertight, as expected for this kind of method).
+
+### Neural Mesh Simplification (unofficial) — env `nms`
+- README install exactly (`scripts/baselines/wsl_env_nms.sh`): Python 3.12, torch 2.4.0+cu121, PyG 2.5.3 + scatter /
+  sparse / cluster, `requirements.txt`, `pip install -e .`.
+- `examples/data/` (where the README says to drop `.obj` meshes) does not exist in the repo; created it with our
+  fandisk GT mesh.
+- Smoke test: `examples/example.py` runs end to end (fandisk 12,946 → 3,934 faces). **No pretrained weights exist**:
+  the model is untrained, so this output is meaningless. Using it as a baseline needs training
+  (`scripts/train.py`); that decision is open.
+
 ## Patches applied to third-party code
 
 All are mechanical API-compatibility changes for current library versions; none change an algorithm or a
@@ -249,6 +307,8 @@ parameter. Each was confirmed by the error message it fixes.
 | ConvONet | `src/config.py`, `src/data/core.py` | `yaml.load(f)` → `yaml.load(f, Loader=yaml.FullLoader)` | PyYAML 6 requires a Loader |
 | ConvONet | `src/utils/{binvox_rw,voxels}.py`, `src/utils/libmesh/inside_mesh.py` | numpy aliases → builtins | numpy 1.24 |
 | ConvONet | `src/utils/libkdtree/pykdtree/kdtree.c` | regenerated from the repo's `kdtree.pyx` with Cython 0.29 | shipped generated C does not compile on Python 3.10 |
+| Point2CAD | `point2cad/generate_segmentation.py` | add `import torch`; import `rotation_matrix_a_to_b` from `src.fitting_utils`; `torch.load(..., map_location=device)` | repo bugs (UPSTREAM_ISSUES §11) |
+| DSE Meshing | `logmap_alignment/align_patches.py` | hard-coded `10000` → `n_points`; `Pool(64)` → `Pool(min(64, os.cpu_count()))` | repo bugs (UPSTREAM_ISSUES §12) |
 | NeurCADRecon | `surface_reconstruction/train_surface_reconstruction.py` | add `euler_num = -1` before the GT check | repo bug: undefined when no GT mesh is given |
 
 ## Measurement caveat (time / memory)
