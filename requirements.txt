@@ -1,6 +1,5 @@
 libigl
 matplotlib
-git+https://github.com/skoch9/meshplot
 networkx
 numpy
 open3d
