@@ -1,0 +1,112 @@
+# Upstream bugs and compatibility fixes (for issues / PRs / author mails)
+
+Everything we had to change in third-party repos to run them. Exact diffs against the cloned commit are in
+`upstream_patches/<Repo>.patch`. Apply them with `git -C <repo> apply <patch>`.
+
+**How bugs were found:** every method is run through `scripts/baselines/run_neural.sh`, which saves the full log.
+A run counts as OK only if the exit code is 0 **and** the output mesh has more than 0 faces. Each fix below comes
+from a traceback or an empty output in those logs. Each fix was confirmed by rerunning the same command.
+
+**Test environment:** WSL2 Ubuntu 22.04, Python 3.10, torch 2.1.2+cu118, numpy 1.26.4, scipy (current),
+scikit-image (current, ≥0.19), torch_geometric 2.5.3, GTX 1650 4 GB.
+
+**Duplicate check (2026-11-30, GitHub issue search):** no existing issue or PR was found for any item marked
+"none found". The search API rate-limited before every item could be checked; those items are marked "not checked".
+
+Severity:
+- **BUG**: wrong behaviour on any version.
+- **SILENT**: wrong result with no error.
+- **COMPAT**: breaks on current library versions; fix is backward-compatible.
+
+---
+
+## 1. NeurCADRecon: crash in the no-ground-truth path (BUG). Highest priority to report.
+- Repo: github.com/QiujieDong/NeurCADRecon @ 794a102
+- File: `surface_reconstruction/train_surface_reconstruction.py`, mesh-saving block (around lines 90–135)
+- **Symptom:** when `--mesh_dir` contains no GT mesh, each mesh export prints
+  `name 'euler_num' is not defined` / `Could not generate mesh`. Training finishes (~43 min per shape on a GTX 1650)
+  but no mesh is written, even with `--output_any`.
+- **Cause:** `cd_l1` and `f1_mu` are initialised to `np.inf` before `if len(gt_path) != 0:`, but `euler_num` is only
+  assigned inside that branch (from `utils.eval_reconstruct_gt`). The `--output_any` filename uses `euler_num`,
+  so it raises `NameError`. The surrounding `try/except` hides it as a generic message.
+- **How found:** two full runs (fandisk, cup34) produced no mesh. The log tail showed the `NameError` text, and
+  grepping `euler_num` showed the only assignment is inside the GT branch.
+- **Repro:** run `train_surface_reconstruction.py --data_path <any.ply> --mesh_dir <empty dir> --output_any`.
+- **Fix:** add `euler_num = -1` next to `cd_l1 = np.inf; f1_mu = np.inf`. See `upstream_patches/NeurCADRecon.patch`.
+- **Also worth raising (design, not a bug):** with a GT mesh present, the script keeps the iteration with the lowest
+  Chamfer distance *to the GT*. Selecting outputs with ground truth is not possible at test time. Ask the authors
+  whether the paper's numbers used this selection or the final iteration.
+- Existing issues: none found (5 issues total in the repo, none related).
+
+## 2. SIREN: marching-cubes failure silently produces an empty mesh (SILENT + COMPAT)
+- Repo: github.com/vsitzmann/siren @ 4df34ba
+- File: `sdf_meshing.py`, `convert_sdf_samples_to_ply`
+- **Symptom:** `test_sdf.py` exits successfully and writes a `.ply` with 0 vertices and 0 faces.
+- **Cause:** `skimage.measure.marching_cubes_lewiner` was removed in scikit-image 0.19. The call is wrapped in a bare
+  `try: ... except: pass`, so the `AttributeError` is swallowed and the zero-initialised arrays are written out.
+- **How found:** a mesh-validity check (face count) on all results flagged `siren/bunny.ply` as empty although the
+  run reported success. The same `marching_cubes_lewiner` error had already appeared, un-swallowed, in IGR.
+- **Fix:** `marching_cubes_lewiner(` → `marching_cubes(` (Lewiner is the default method of `marching_cubes`; same
+  return signature). Suggest also replacing the bare `except: pass` with a logged error.
+- Existing issues: none dedicated. "lewiner" matches somewhere in the open issue #47 "Reproducibility of SDF"
+  (probably in a comment); check before filing.
+
+## 3. SIREN: `--batch_size` larger than the point count → 0-length dataset crash (BUG, robustness)
+- File: `dataio.py`, `PointCloud.__len__` returns `coords.shape[0] // on_surface_points`.
+- **Symptom:** `ValueError: num_samples should be a positive integer value, but got num_samples=0`.
+- **Cause:** the README's `--batch_size=250000` is larger than many point clouds (ours: 6.5k–35k points), so the
+  integer division gives 0.
+- **Fix suggestion:** `max(1, N // on_surface_points)`, or document that the batch must be ≤ N. We use batch 4096
+  (no code change).
+- Existing issues: not checked (rate limit).
+
+## 4. IGR: removed scikit-image function (COMPAT) + `points_batch` > N (robustness)
+- Repo: github.com/amosgropp/IGR @ a2e43af
+- File: `code/utils/plots.py`, `get_surface_trace`: `measure.marching_cubes_lewiner(` → `measure.marching_cubes(`.
+  - **How found:** traceback `AttributeError: No skimage.measure attribute marching_cubes_lewiner`.
+- `code/reconstruction/run.py`: `np.random.choice(N, points_batch, replace=False)` with the default
+  `--points_batch 16384` crashes for clouds with fewer than 16384 points (`Cannot take a larger sample than population`).
+  Suggest `min(points_batch, N)`. We pass `--points_batch 4096` (no code change).
+- Minor: `run.py` prepends `./reconstruction/` to `--conf`, so absolute config paths fail. Worth documenting.
+- Existing issues: "lewiner" matches somewhere in open issue #10 "Requirement section outdated"; probably the same
+  root cause. Comment there rather than opening a duplicate.
+
+## 5. Points2Surf: three API-drift breakages (COMPAT)
+- Repo: github.com/ErlerPhilipp/points2surf @ 1ecb4e3
+- `np.int` / `np.float` → `int` / `float` (`source/sdf.py`, `dataset_for_deepsdf.py`). These aliases were removed in
+  numpy 1.24. Traceback: `module 'numpy' has no attribute 'int'`.
+- `cKDTree.query(..., n_jobs=...)` → `workers=` (`source/sdf.py`, `source/base/point_cloud.py`,
+  `source/base/evaluation.py`). Renamed in SciPy 1.6 and removed in 1.9.
+  Traceback: `TypeError: Unexpected keyword argument {'n_jobs': 1}`.
+- `measure.marching_cubes_lewiner` → `marching_cubes` (`source/sdf.py`). This failed only after about 11 min of
+  inference.
+- Existing issues: none found for `n_jobs` or `lewiner`. `np.int` matched only #24 (closed, unrelated question).
+
+## 6. POCO: PyG ≥2.4 and NumPy ≥1.24 breakages (COMPAT)
+- Repo: github.com/valeoai/POCO @ 7f85ace
+- `data.keys` → `data.keys()` (`lightconvpoint/datasets/dataset.py`, `lightconvpoint/utils/transforms.py`).
+  In PyG ≥2.4 `keys` is a method. Traceback: `TypeError: argument of type 'method' is not iterable`.
+- `lightconvpoint/spatial/sampling/sampling_quantized.py`: `voxel_grid(..., batch=torch.zeros(N))` creates the batch
+  tensor on the CPU while `pos` is on the GPU. Newer PyG concatenates them, which gives
+  `Expected all tensors to be on the same device`. Fix: `torch.zeros(N, device=data.pos.device)`.
+- `np.int` / `np.float` / `np.bool` → builtins (`generate.py`, `eval/…`, `lightconvpoint/datasets/archives/…`).
+- Existing issues: none found.
+
+## 7. NKSR: install instructions broken (packaging)
+- Repo: github.com/nv-tlabs/NKSR
+- The wheel index in the README (`nksr.huangjh.tech`) no longer resolves. PyPI `nksr` is an empty 0.0.0 placeholder.
+  The only working route was building `package/` from source with the CUDA 11.8 toolkit
+  (see `scripts/baselines/wsl_build_nksr.sh`).
+- Existing issues: not checked (rate limit). Likely already reported; search before filing.
+
+## 8. PPSurf: "No reconstruction" even on the bundled example (unconfirmed, do not file yet)
+- Repo: github.com/cg-tuwien/ppsurf @ 0784bd0
+- In our shared env (torch 2.1, Python 3.10) it fails on its own `datasets/abc_minimal` example, so this is most
+  likely our environment and not their bug. We are retesting in a dedicated env built from their `pps.yml`. File
+  only if it still fails there.
+
+---
+
+### Not bugs (our configuration choices, documented in SETUP_LOG.md)
+- Smaller batch sizes and resolutions to fit a 4 GB GPU (PPSurf `rec_batch_size`, P2S batch 100, IGR/SIREN resolution).
+- P2S needs `--modelpostfix _model_149.pth`. This is in their `experiments/eval_p2s_vanilla.sh`; we missed it at first.

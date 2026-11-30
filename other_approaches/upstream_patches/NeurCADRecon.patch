@@ -1,0 +1,12 @@
+diff --git a/surface_reconstruction/train_surface_reconstruction.py b/surface_reconstruction/train_surface_reconstruction.py
+index 39c041c..ac87434 100644
+--- a/surface_reconstruction/train_surface_reconstruction.py
++++ b/surface_reconstruction/train_surface_reconstruction.py
+@@ -90,6 +90,7 @@ for epoch in range(args.num_epochs):
+                 pred_mesh = mesh.copy()
+                 cd_l1 = np.inf
+                 f1_mu = np.inf
++                euler_num = -1  # patched: undefined when no GT mesh is given (crashed --output_any)
+                 if len(gt_path) != 0:
+                     print('gt_path:', gt_path[0])
+                     gt = trimesh.load(gt_path[0], process=False)

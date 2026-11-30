@@ -162,7 +162,7 @@ minus the idle baseline). All runs are on the normalised shapes.
 ### SIREN (per-shape SDF fit)
 - Input: 6-column `.xyz` (points + normals). README uses `--batch_size=250000`, but the dataset length is
   `N // batch_size`, so any batch larger than the point count gives 0 iterations → crash. Batch set to **4096**
-  (≤ smallest shape, 6475 pts). Epochs 10000 → **1000** for the smoke test (to be raised for the final comparison).
+  (≤ smallest shape, 6475 pts). Epochs 10000 (README value); a 1000-epoch smoke run was done first.
 - Needed `scikit-video` (imported by `dataio.py`).
 - **Silent failure found**: `sdf_meshing.py` wraps marching cubes in `try: ... except: pass`; with new scikit-image
   `marching_cubes_lewiner` no longer exists, so the first bunny run wrote an **empty mesh** and looked successful.
@@ -173,7 +173,7 @@ minus the idle baseline). All runs are on the normalised shapes.
 - Repo `reconstruction/setup.conf` copied per shape with `input_path` → our `.npy` (xyz + normals), html plots off,
   mesh resolution 512 → 256 (4 GB GPU). `run.py` prepends `./reconstruction/` to `--conf`, so the per-shape conf is
   written into that folder. `--points_batch 16384` default > fandisk's 6475 points (sampling without replacement)
-  → **4096**. Epochs 100000 → **5000** for the smoke test.
+  → **4096**. Epochs 100000 (repo default); a 5000-epoch smoke run was done first.
 
 ### NeurCADRecon (per-shape, CAD-oriented)
 - Needed `torchinfo`, `numba`, `tensorboardX`.

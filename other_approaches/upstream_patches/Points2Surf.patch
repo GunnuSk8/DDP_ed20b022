@@ -1,0 +1,81 @@
+diff --git a/dataset_for_deepsdf.py b/dataset_for_deepsdf.py
+index 6edda05..2d23fd1 100644
+--- a/dataset_for_deepsdf.py
++++ b/dataset_for_deepsdf.py
+@@ -17,7 +17,7 @@ def _convert_pc(in_pc, out_pc):
+     pc = None
+     try:
+         pc = np.load(in_pc)
+-        pc = pc.astype(np.float)
++        pc = pc.astype(float)
+     except AttributeError as e:
+         print(e)
+     except IndexError as e:
+diff --git a/source/base/evaluation.py b/source/base/evaluation.py
+index ed9cb79..1a21ba6 100644
+--- a/source/base/evaluation.py
++++ b/source/base/evaluation.py
+@@ -246,8 +246,8 @@ def _chamfer_distance_single_file(file_in, file_ref, samples_per_model, num_proc
+     kdtree_new_mesh_samples = spatial.cKDTree(new_mesh_samples, leaf_size)
+     kdtree_ref_mesh_samples = spatial.cKDTree(ref_mesh_samples, leaf_size)
+ 
+-    ref_new_dist, corr_new_ids = kdtree_new_mesh_samples.query(ref_mesh_samples, 1, n_jobs=num_processes)
+-    new_ref_dist, corr_ref_ids = kdtree_ref_mesh_samples.query(new_mesh_samples, 1, n_jobs=num_processes)
++    ref_new_dist, corr_new_ids = kdtree_new_mesh_samples.query(ref_mesh_samples, 1, workers=num_processes)
++    new_ref_dist, corr_ref_ids = kdtree_ref_mesh_samples.query(new_mesh_samples, 1, workers=num_processes)
+ 
+     ref_new_dist_sum = np.sum(ref_new_dist)
+     new_ref_dist_sum = np.sum(new_ref_dist)
+diff --git a/source/base/point_cloud.py b/source/base/point_cloud.py
+index 08f0304..b12571e 100644
+--- a/source/base/point_cloud.py
++++ b/source/base/point_cloud.py
+@@ -172,9 +172,9 @@ def get_patch_kdtree(
+         query_point, patch_radius, points_per_patch, n_jobs):
+ 
+     if patch_radius <= 0.0:
+-        pts_dists_ms, patch_pts_ids = kdtree.query(x=query_point, k=points_per_patch, n_jobs=n_jobs)
++        pts_dists_ms, patch_pts_ids = kdtree.query(x=query_point, k=points_per_patch, workers=n_jobs)
+     else:
+-        patch_pts_ids = kdtree.query_ball_point(x=query_point, r=patch_radius, n_jobs=n_jobs)
++        patch_pts_ids = kdtree.query_ball_point(x=query_point, r=patch_radius, workers=n_jobs)
+     patch_pts_ids = np.array(patch_pts_ids, dtype=np.int32)
+     point_count = patch_pts_ids.shape[0]
+ 
+diff --git a/source/sdf.py b/source/sdf.py
+index 71a4846..f2fdcaa 100644
+--- a/source/sdf.py
++++ b/source/sdf.py
+@@ -34,12 +34,12 @@ def get_voxel_centers_grid(pts, grid_resolution, k, distance_threshold_ms=None,
+     # try to keep at least one voxel inside the surface and one outside
+     if distance_threshold_ms is None:
+         distance_threshold_ms = 1.0 / grid_resolution * 4.0  # larger to prevent holes in the volume
+-    grid_pts_neighbor_ids = kdtree.query_ball_point(grid_pts_ms, distance_threshold_ms, n_jobs=num_processes)
++    grid_pts_neighbor_ids = kdtree.query_ball_point(grid_pts_ms, distance_threshold_ms, workers=num_processes)
+     grid_pts_has_close_neighbor = np.array([bool(len(ids_list)) for ids_list in grid_pts_neighbor_ids])
+     grid_pts_near_surf_ms = grid_pts_ms[grid_pts_has_close_neighbor]
+ 
+     # get patch points
+-    patch_pts_dists, patch_pts_ids = kdtree.query(grid_pts_near_surf_ms, k, n_jobs=num_processes)
++    patch_pts_dists, patch_pts_ids = kdtree.query(grid_pts_near_surf_ms, k, workers=num_processes)
+     return grid_pts_near_surf_ms, patch_pts_dists, patch_pts_ids
+ 
+ 
+@@ -72,7 +72,7 @@ def get_voxel_centers_grid_smaller_pc(pts, grid_resolution, distance_threshold_v
+ 
+ def model_space_to_volume_space(pts_ms, vol_res):
+     pts_pos_octant = (pts_ms + 1.0) / 2.0
+-    return np.floor(pts_pos_octant * vol_res).astype(np.int)
++    return np.floor(pts_pos_octant * vol_res).astype(int)
+ 
+ 
+ def volume_space_to_model_space(pts_vs, vol_res):
+@@ -212,7 +212,7 @@ def implicit_surface_to_mesh(query_dist_ms, query_pts_ms,
+         # reconstruct mesh from volume using marching cubes
+         from skimage import measure
+         start = time.time()
+-        v, f, normals, values = measure.marching_cubes_lewiner(volume, 0)
++        v, f, normals, values = measure.marching_cubes(volume, 0)
+         end = time.time()
+         print('Marching Cubes Lewiner took: {}'.format(end - start))
+ 

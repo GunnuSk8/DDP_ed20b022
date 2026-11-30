@@ -70,24 +70,24 @@ PY
       cp "$(ls "$WORK"/sap/vis/mesh/*.ply | sort | tail -1)" "$OUT/$SHAPE.ply" ;;
     siren)
       # SIREN SDF fit (per shape). Input = x y z nx ny nz (.xyz). README uses batch 250000 (needs a big GPU);
-      # batch must be <= number of points (dataset length = N // batch), so 4096 for all test shapes. Epochs reduced from 10000 to 1000 for the smoke test (see SETUP_LOG).
+      # batch must be <= number of points (dataset length = N // batch), so 4096 for all test shapes. Epochs 10000 = README value.
       # NOTE: output mesh is in SIREN's own normalised frame ([-1,1]), not the input frame.
       cd "$OA/neural_per_shape/SIREN"
       python experiment_scripts/train_sdf.py --model_type=sine --point_cloud_path="$DATA/${SHAPE}_pts.xyz" \
-        --batch_size=4096 --num_epochs=1000 --epochs_til_ckpt=1000 --steps_til_summary=1000000 \
+        --batch_size=4096 --num_epochs=10000 --epochs_til_ckpt=10000 --steps_til_summary=1000000 \
         --logging_root="$WORK/logs" --experiment_name=sdf &&
       python experiment_scripts/test_sdf.py --checkpoint_path="$WORK/logs/sdf/checkpoints/model_final.pth" \
         --experiment_name=test --logging_root="$WORK/logs" --resolution=256 &&
       cp "$WORK/logs/test/test.ply" "$OUT/$SHAPE.ply" ;;
     igr)
-      # IGR (per shape). Repo conf with input_path replaced and html plots off; epochs reduced
-      # from 100000 to 5000 for the smoke test; mesh extracted once at the last epoch (resolution 256).
+      # IGR (per shape). Repo conf with input_path replaced and html plots off; 100000 epochs = repo default;
+      # mesh extracted once at the last epoch (resolution 256).
       cd "$OA/neural_per_shape/IGR/code"
       sed -e "s#input_path = .*#input_path = $DATA/${SHAPE}_pts.npy#" \
-          -e "s#plot_frequency = .*#plot_frequency = 5000#" -e "s#save_html = True#save_html = False#" \
+          -e "s#plot_frequency = .*#plot_frequency = 100000#" -e "s#save_html = True#save_html = False#" \
           -e "s#resolution = 512#resolution = 256#" reconstruction/setup.conf > "reconstruction/igr_$SHAPE.conf"
       # run.py joins './reconstruction/' + --conf, so the per-shape conf is written into that folder.
-      python reconstruction/run.py --conf "igr_$SHAPE.conf" --expname "igr_$SHAPE" --nepoch 5000 --gpu 0 \
+      python reconstruction/run.py --conf "igr_$SHAPE.conf" --expname "igr_$SHAPE" --nepoch 100000 --gpu 0 \
         --points_batch 4096 &&
       cp "$(ls -t exps/igr_$SHAPE/*/plots/*.ply | head -1)" "$OUT/$SHAPE.ply" ;;
     neurcadrecon)

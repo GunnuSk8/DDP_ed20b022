@@ -1,0 +1,201 @@
+diff --git a/eval/eval_point2surf/evaluation.py b/eval/eval_point2surf/evaluation.py
+index 0f2ce3f..972bafa 100644
+--- a/eval/eval_point2surf/evaluation.py
++++ b/eval/eval_point2surf/evaluation.py
+@@ -386,7 +386,7 @@ def mesh_comparison(new_meshes_dir_abs, ref_meshes_dir_abs,
+     results = sorted(results, key=lambda x: x[0])
+ 
+     # compute the average of the scores
+-    res = np.array([list(item[2:]) for item in results], dtype=np.float)
++    res = np.array([list(item[2:]) for item in results], dtype=float)
+     res = res.mean(axis=0)
+     res = ("mean", "mean", str(res[0]), str(res[1]), str(res[2]), str(res[3]))
+     results.append(res)
+diff --git a/eval/src/utils/binvox_rw.py b/eval/src/utils/binvox_rw.py
+index c9c11d6..b2a6327 100644
+--- a/eval/src/utils/binvox_rw.py
++++ b/eval/src/utils/binvox_rw.py
+@@ -142,7 +142,7 @@ def read_as_3d_array(fp, fix_coords=True):
+     # j -> y
+     # k -> z
+     values, counts = raw_data[::2], raw_data[1::2]
+-    data = np.repeat(values, counts).astype(np.bool)
++    data = np.repeat(values, counts).astype(bool)
+     data = data.reshape(dims)
+     if fix_coords:
+         # xzy to xyz TODO the right thing
+@@ -177,7 +177,7 @@ def read_as_coord_array(fp, fix_coords=True):
+     end_indices = np.cumsum(counts)
+     indices = np.concatenate(([0], end_indices[:-1])).astype(end_indices.dtype)
+ 
+-    values = values.astype(np.bool)
++    values = values.astype(bool)
+     indices = indices[values]
+     end_indices = end_indices[values]
+ 
+@@ -203,7 +203,7 @@ def read_as_coord_array(fp, fix_coords=True):
+     #return Voxels(data, dims, translate, scale, axis_order)
+     return Voxels(np.ascontiguousarray(data), dims, translate, scale, axis_order)
+ 
+-def dense_to_sparse(voxel_data, dtype=np.int):
++def dense_to_sparse(voxel_data, dtype=int):
+     """ From dense representation to sparse (coordinate) representation.
+     No coordinate reordering.
+     """
+@@ -211,14 +211,14 @@ def dense_to_sparse(voxel_data, dtype=np.int):
+         raise ValueError('voxel_data is wrong shape; should be 3D array.')
+     return np.asarray(np.nonzero(voxel_data), dtype)
+ 
+-def sparse_to_dense(voxel_data, dims, dtype=np.bool):
++def sparse_to_dense(voxel_data, dims, dtype=bool):
+     if voxel_data.ndim!=2 or voxel_data.shape[0]!=3:
+         raise ValueError('voxel_data is wrong shape; should be 3xN array.')
+     if np.isscalar(dims):
+         dims = [dims]*3
+     dims = np.atleast_2d(dims).T
+     # truncate to integers
+-    xyz = voxel_data.astype(np.int)
++    xyz = voxel_data.astype(int)
+     # discard voxels that fall outside dims
+     valid_ix = ~np.any((xyz < 0) | (xyz >= dims), 0)
+     xyz = xyz[:,valid_ix]
+diff --git a/eval/src/utils/libmesh/inside_mesh.py b/eval/src/utils/libmesh/inside_mesh.py
+index 29f6229..50fc4db 100644
+--- a/eval/src/utils/libmesh/inside_mesh.py
++++ b/eval/src/utils/libmesh/inside_mesh.py
+@@ -33,7 +33,7 @@ class MeshIntersector:
+         points = self.rescale(points)
+ 
+         # placeholder result with no hits we'll fill in later
+-        contains = np.zeros(len(points), dtype=np.bool)
++        contains = np.zeros(len(points), dtype=bool)
+ 
+         # cull points outside of the axis aligned bounding box
+         # this avoids running ray tests unless points are close
+@@ -127,7 +127,7 @@ class TriangleIntersector2d:
+         return point_indices, tri_indices
+ 
+     def check_triangles(self, points, triangles):
+-        contains = np.zeros(points.shape[0], dtype=np.bool)
++        contains = np.zeros(points.shape[0], dtype=bool)
+         A = triangles[:, :2] - triangles[:, 2:]
+         A = A.transpose([0, 2, 1])
+         y = points - triangles[:, 2]
+diff --git a/eval/src/utils/voxels.py b/eval/src/utils/voxels.py
+index 6a2b36c..3286aa6 100644
+--- a/eval/src/utils/voxels.py
++++ b/eval/src/utils/voxels.py
+@@ -11,7 +11,7 @@ from im2mesh.common import make_3d_grid
+ class VoxelGrid:
+     def __init__(self, data, loc=(0., 0., 0.), scale=1):
+         assert(data.shape[0] == data.shape[1] == data.shape[2])
+-        data = np.asarray(data, dtype=np.bool)
++        data = np.asarray(data, dtype=bool)
+         loc = np.asarray(loc)
+         self.data = data
+         self.loc = loc
+@@ -196,7 +196,7 @@ class VoxelGrid:
+         i3 = i3[mask]
+ 
+         # Compute values, default value outside box is 0
+-        occ = np.zeros(points.shape[:-1], dtype=np.bool)
++        occ = np.zeros(points.shape[:-1], dtype=bool)
+         occ[mask] = self.data[i1, i2, i3]
+ 
+         return occ
+diff --git a/generate.py b/generate.py
+index 22b934a..b7d84f4 100644
+--- a/generate.py
++++ b/generate.py
+@@ -61,7 +61,7 @@ def export_mesh_and_refine_vertices_region_growing_v2(
+     bmax_pad = bmax + padding * step
+ 
+     pts_ids = (input_points - bmin)/step + padding
+-    pts_ids = pts_ids.astype(np.int)
++    pts_ids = pts_ids.astype(int)
+ 
+     # create the volume
+     volume = np.full((resolutionX+2*padding, resolutionY+2*padding, resolutionZ+2*padding), np.nan, dtype=np.float64)
+@@ -138,7 +138,7 @@ def export_mesh_and_refine_vertices_region_growing_v2(
+         # get the new points
+         
+         new_mask = (mask_neg & (volume>=0) & mask_to_see) | (mask_pos & (volume<=0) & mask_to_see)
+-        pts_ids = np.argwhere(new_mask).astype(np.int)
++        pts_ids = np.argwhere(new_mask).astype(int)
+ 
+     volume[0:padding, :, :] = out_value
+     volume[-padding:, :, :] = out_value
+diff --git a/lightconvpoint/datasets/archives/s3dis.py b/lightconvpoint/datasets/archives/s3dis.py
+index 9e9211c..a552279 100644
+--- a/lightconvpoint/datasets/archives/s3dis.py
++++ b/lightconvpoint/datasets/archives/s3dis.py
+@@ -86,7 +86,7 @@ class S3DIS_Pillar():
+         mini = self.data[:,:2].min(0)
+         discretized = ((self.data[:,:2]-mini).astype(float)/step).astype(int)
+         self.pts = np.unique(discretized, axis=0)
+-        self.pts = self.pts.astype(np.float)*step + mini + step/2
++        self.pts = self.pts.astype(float)*step + mini + step/2
+ 
+         # compute the masks
+         self.choices = []
+diff --git a/lightconvpoint/datasets/archives/s3dis_legacy.py b/lightconvpoint/datasets/archives/s3dis_legacy.py
+index 218c7d8..9690b1f 100644
+--- a/lightconvpoint/datasets/archives/s3dis_legacy.py
++++ b/lightconvpoint/datasets/archives/s3dis_legacy.py
+@@ -182,7 +182,7 @@ class S3DIS_Pillar_Test():
+         mini = self.data[:,:2].min(0)
+         discretized = ((self.data[:,:2]-mini).astype(float)/step).astype(int)
+         self.pts = np.unique(discretized, axis=0)
+-        self.pts = self.pts.astype(np.float)*step + mini + step/2
++        self.pts = self.pts.astype(float)*step + mini + step/2
+ 
+         # compute the masks
+         self.choices = []
+diff --git a/lightconvpoint/datasets/dataset.py b/lightconvpoint/datasets/dataset.py
+index 422fec6..b934be2 100644
+--- a/lightconvpoint/datasets/dataset.py
++++ b/lightconvpoint/datasets/dataset.py
+@@ -8,7 +8,7 @@ def collate(data_list):
+     batch = []
+     for data in data_list:
+         d = {}
+-        for key in data.keys:
++        for key in data.keys():
+             d[key] = data[key]
+         batch.append(d)
+ 
+diff --git a/lightconvpoint/spatial/sampling/sampling_quantized.py b/lightconvpoint/spatial/sampling/sampling_quantized.py
+index 6209b30..e01c4f6 100644
+--- a/lightconvpoint/spatial/sampling/sampling_quantized.py
++++ b/lightconvpoint/spatial/sampling/sampling_quantized.py
+@@ -46,7 +46,7 @@ def sampling_quantized(pos, ratio=None, n_support=None, support_points=None, sup
+                 data = Data(pos=pts)
+                 data = Rz(Ry(Rx(data)))
+ 
+-                c = voxel_grid(data.pos, batch=torch.zeros(data.pos.shape[0]), size=vox)
++                c = voxel_grid(data.pos, batch=torch.zeros(data.pos.shape[0], device=data.pos.device), size=vox)
+                 _, perm = consecutive_cluster(c)
+ 
+                 if sampled_count + perm.shape[0] < support_point_number:
+diff --git a/lightconvpoint/utils/transforms.py b/lightconvpoint/utils/transforms.py
+index 7754107..36f4a67 100644
+--- a/lightconvpoint/utils/transforms.py
++++ b/lightconvpoint/utils/transforms.py
+@@ -266,7 +266,7 @@ class Permutation(object):
+ 
+     def __call__(self, data):
+ 
+-        if self.key in data.keys:
++        if self.key in data.keys():
+             data[self.key] = data[self.key].permute(self.permute)
+         return data
+ 
+@@ -280,7 +280,7 @@ class ToDict(object):
+     def __call__(self, data):
+ 
+         d = {}
+-        for key in data.keys:
++        for key in data.keys():
+             d[key] = data[key]
+         return d
+ 
