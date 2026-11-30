@@ -80,15 +80,15 @@ PY
         --batch_size=4096 --num_epochs=10000 --epochs_til_ckpt=10000 --steps_til_summary=1000000 \
         --logging_root="$WORK/logs" --experiment_name=sdf &&
       python experiment_scripts/test_sdf.py --checkpoint_path="$WORK/logs/sdf/checkpoints/model_final.pth" \
-        --experiment_name=test --logging_root="$WORK/logs" --resolution=256 &&
+        --experiment_name=test --logging_root="$WORK/logs" --resolution=512 &&
       python "$REPO/scripts/baselines/siren_io.py" "$DATA/${SHAPE}_pts.xyz" "$WORK/logs/test/test.ply" "$OUT/$SHAPE.ply" ;;
     igr)
       # IGR (per shape). Repo conf with input_path replaced and html plots off; 100000 epochs = repo default;
-      # mesh extracted once at the last epoch (resolution 256).
+      # mesh extracted once at the last epoch at the repo default resolution 512.
       cd "$OA/neural_per_shape/IGR/code"
       sed -e "s#input_path = .*#input_path = $DATA/${SHAPE}_pts.npy#" \
           -e "s#plot_frequency = .*#plot_frequency = 100000#" -e "s#save_html = True#save_html = False#" \
-          -e "s#resolution = 512#resolution = 256#" reconstruction/setup.conf > "reconstruction/igr_$SHAPE.conf"
+          reconstruction/setup.conf > "reconstruction/igr_$SHAPE.conf"
       # run.py joins './reconstruction/' + --conf, so the per-shape conf is written into that folder.
       python reconstruction/run.py --conf "igr_$SHAPE.conf" --expname "igr_$SHAPE" --nepoch 100000 --gpu 0 \
         --points_batch 4096 &&
@@ -114,13 +114,15 @@ PY
       cp "$(find "$WORK/out" -path "*rec/mesh/*" -name "$SHAPE.ply" | head -1)" "$OUT/$SHAPE.ply" ;;
     poco)
       # POCO, pretrained ABC_3k model (trained on point2surf-style ABC data), README command for the
-      # Famous/ABC test sets, using the FamousTestNoiseFree loader on our dataset folder; resolution 256.
+      # Famous/ABC test sets, ALL-POINTS variant (README 2nd command: --manifold_points -1, random 3k subsets x10
+      # aggregated; the default command keeps only 3000 points), FamousTestNoiseFree loader, resolution 256.
       make_p2s_dataset
       # generate.py always writes next to the config file, so the model folder is copied into $WORK.
       cp -r "$OA/neural_feedforward/POCO/ABC_3k_FKAConv_InterpAttentionKHeadsNet_None" "$WORK/model"
       cd "$OA/neural_feedforward/POCO"
       python generate.py --config "$WORK/model/config.yaml" \
-        --dataset_name FamousTestNoiseFree --dataset_root "$WORK/ds" --gen_resolution_global 256 &&
+        --dataset_name FamousTestNoiseFree --dataset_root "$WORK/ds" --gen_resolution_global 256 \
+        --manifold_points -1 --gen_subsample_manifold 3000 --gen_subsample_manifold_iter 10 --gen_descriptor gen_sub3k_iter10 &&
       cp "$(find "$WORK/model" -path '*meshes*' -name "$SHAPE*.ply" | head -1)" "$OUT/$SHAPE.ply" ;;
     neuralpull)
       # Neural-Pull, authors' official PyTorch port (NeuralPull-Pytorch) instead of the original TF1 code.
