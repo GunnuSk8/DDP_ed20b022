@@ -15,7 +15,7 @@ source ~/miniforge3/etc/profile.d/conda.sh
 
 case "$METHOD" in
   nksr) conda activate nn_nksr ;;
-  ppsurf|points2surf|poco|sap_optim|igr|siren|neurcadrecon|pointtrinet|ndc_undc|voromesh|nms|neuralpull) conda activate nn_torch2 ;;
+  ppsurf|points2surf|poco|sap_optim|igr|siren|neurcadrecon|pointtrinet|ndc_undc|voromesh|nms|neuralpull|convonet) conda activate nn_torch2 ;;
   *) echo "unknown method $METHOD"; exit 2 ;;
 esac
 
@@ -50,10 +50,13 @@ run_method() {
     ndc_undc)
       # UNDC (unsigned NDC) is the NDC variant that takes a point cloud; official command from README,
       # grid 128 / 8192 points like their tshirt example; points are sub-sampled to point_num.
+      # Input is first normalised exactly like the repo's own normaliser (bbox centre, unit DIAGONAL; their examples
+      # are scaled this way) and the grid-coordinate output is mapped back to our frame: scripts/baselines/ndc_io.py.
       cd "$OA/sharp_cad/NDC"
-      python main.py --test_input "$DATA/${SHAPE}_pts.ply" --input_type pointcloud --method undc --postprocessing \
+      python "$REPO/scripts/baselines/ndc_io.py" prep "$DATA/${SHAPE}_pts.ply" "$WORK/in.ply" "$WORK/frame.npy" &&
+      python main.py --test_input "$WORK/in.ply" --input_type pointcloud --method undc --postprocessing \
         --point_num 8192 --grid_size 128 --sample_dir "$WORK" &&
-      cp "$WORK/quicktest_undc_pointcloud.obj" "$OUT/$SHAPE.obj" ;;
+      python "$REPO/scripts/baselines/ndc_io.py" post "$WORK/quicktest_undc_pointcloud.obj" "$OUT/$SHAPE.obj" "$WORK/frame.npy" 128 ;;
     sap_optim)
       # Shape As Points, optimisation-based (per-shape, no pretrained weights). Repo config
       # configs/optim_based/thingi.yaml with data_path/out_dir replaced; grid 128, 1600 epochs (repo default).
@@ -71,14 +74,14 @@ PY
     siren)
       # SIREN SDF fit (per shape). Input = x y z nx ny nz (.xyz). README uses batch 250000 (needs a big GPU);
       # batch must be <= number of points (dataset length = N // batch), so 4096 for all test shapes. Epochs 10000 = README value.
-      # NOTE: output mesh is in SIREN's own normalised frame ([-1,1]), not the input frame.
+      # Output is in SIREN's [-1,1] frame; siren_io.py maps it back to the input frame (exact inverse of dataio.PointCloud).
       cd "$OA/neural_per_shape/SIREN"
       python experiment_scripts/train_sdf.py --model_type=sine --point_cloud_path="$DATA/${SHAPE}_pts.xyz" \
         --batch_size=4096 --num_epochs=10000 --epochs_til_ckpt=10000 --steps_til_summary=1000000 \
         --logging_root="$WORK/logs" --experiment_name=sdf &&
       python experiment_scripts/test_sdf.py --checkpoint_path="$WORK/logs/sdf/checkpoints/model_final.pth" \
         --experiment_name=test --logging_root="$WORK/logs" --resolution=256 &&
-      cp "$WORK/logs/test/test.ply" "$OUT/$SHAPE.ply" ;;
+      python "$REPO/scripts/baselines/siren_io.py" "$DATA/${SHAPE}_pts.xyz" "$WORK/logs/test/test.ply" "$OUT/$SHAPE.ply" ;;
     igr)
       # IGR (per shape). Repo conf with input_path replaced and html plots off; 100000 epochs = repo default;
       # mesh extracted once at the last epoch (resolution 256).
@@ -127,6 +130,10 @@ PY
       rm -rf "outs/np_$SHAPE"
       python run.py --gpu 0 --conf confs/npull.conf --dataname "np_$SHAPE" --dir "np_$SHAPE" &&
       cp "$(ls outs/np_$SHAPE/outputs/*.ply | sort | tail -1)" "$OUT/$SHAPE.ply" ;;
+    convonet)
+      # ConvONet, pretrained object-level ShapeNet 3-plane model; see scripts/baselines/convonet_run.py for settings.
+      cd "$OA/neural_feedforward/ConvONet"
+      python "$REPO/scripts/baselines/convonet_run.py" "$DATA/${SHAPE}_pts.npy" "$OUT/$SHAPE.ply" ;;
     *) echo "not implemented: $METHOD"; return 3 ;;
   esac
 }

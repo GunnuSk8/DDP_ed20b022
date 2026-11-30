@@ -138,7 +138,13 @@ minus the idle baseline). All runs are on the normalised shapes.
 - Official README command for point clouds: `main.py --test_input <pts.ply> --input_type pointcloud --method undc
   --postprocessing --point_num 8192 --grid_size 128` (pretrained `weights/weights_undc_*`). UNDC is the variant that
   accepts point clouds; NDC/NDCx need SDF/voxel grids. Inputs above 8192 points are sub-sampled by the code.
-- Result: OK on all 3 (56–94 s, peak GPU 2.9–3.9 GB — close to the 4 GB limit).
+- Result of the first run: meshes OK (56–94 s, peak GPU 2.9–3.9 GB, close to the 4 GB limit), **but in the wrong frame and
+  scale**. A bbox check against the GT showed the output is in voxel-grid coordinates (0–128). Also, `main.py` uses
+  `normalize=False`, so it expects input already normalised to bbox centre + unit **diagonal** (the repo's own
+  normaliser, and the scale of the authors' example files). Ours had unit longest side (diagonal 1.45–1.65), so the
+  shapes filled the whole grid, outside the training distribution.
+- Fix: `scripts/baselines/ndc_io.py`. `prep` applies the repo's normaliser formula; `post` maps the output back with
+  `x = (v/128 - 0.5)·diag + centre` (verified: bbox error < 0.002 on the old outputs). NDC rerun queued.
 
 ### PointTriNet
 - Pretrained `saved_models/model_state_dict.pth` (in repo). Needed `meshio` (not in our env initially).
@@ -167,7 +173,8 @@ minus the idle baseline). All runs are on the normalised shapes.
 - **Silent failure found**: `sdf_meshing.py` wraps marching cubes in `try: ... except: pass`; with new scikit-image
   `marching_cubes_lewiner` no longer exists, so the first bunny run wrote an **empty mesh** and looked successful.
   Patched to `marching_cubes` (see patches below) and the runner now marks 0-face meshes as FAIL.
-- Output mesh is in SIREN's own normalised frame, not the input frame — must be mapped back before metrics.
+- Output mesh is in SIREN's own [-1,1] frame. `scripts/baselines/siren_io.py` applies the exact inverse of
+  `dataio.PointCloud` (mean-centre, uniform min/max scaling with keep_aspect_ratio=True).
 
 ### IGR (per-shape)
 - Repo `reconstruction/setup.conf` copied per shape with `input_path` → our `.npy` (xyz + normals), html plots off,
@@ -208,6 +215,23 @@ minus the idle baseline). All runs are on the normalised shapes.
 ### VoroMesh — deferred
 - Needs the CGAL-based `VoroMeshUtils` extension and a GT mesh for its pipeline → waits for the CGAL build.
 
+### ConvONet (pretrained, feed-forward)
+- The repo's `environment.yaml` pins Python 3.6 / torch 1.4. Instead its CPU extensions were built into nn_torch2
+  (`scripts/baselines/wsl_build_convonet.sh`). The shipped `kdtree.c` had to be regenerated from `kdtree.pyx` (old
+  Cython output does not compile on Python 3.10).
+- Inference: `scripts/baselines/convonet_run.py`. It uses the repo's own config / model / checkpoint / `Generator3D`
+  calls (as in `generate.py`), with the object-level **ShapeNet 3-plane** pretrained model.
+  - 3000 input points (the model's `pointcloud_n`), sampled with a fixed seed.
+  - No added noise: the config's 0.005 noise is the paper's noisy benchmark, and our inputs are exact.
+  - Extraction as configured: MISE 32 → 128³, threshold 0.2.
+- Our normalisation (centred, longest side 1) is the ShapeNet convention this model expects; the output bbox
+  matches the GT within 0.013.
+- Result: OK on all 3 (5–8 s, 0.24 GB GPU).
+
+### Frame check (all methods)
+- Every output's bounding box is compared with the GT. NDC (grid coordinates) and SIREN (own [-1,1] frame) were
+  wrong and are now mapped back. ConvONet, POCO, NKSR, SAP and PointTriNet match within 0.016.
+
 ## Patches applied to third-party code
 
 All are mechanical API-compatibility changes for current library versions; none change an algorithm or a
@@ -222,6 +246,9 @@ parameter. Each was confirmed by the error message it fixes.
 | Points2Surf | `source/sdf.py`, `source/base/point_cloud.py`, `source/base/evaluation.py` | `cKDTree.query(..., n_jobs=)` → `workers=` | keyword renamed in SciPy 1.6, removed in 1.9 |
 | POCO | `lightconvpoint/datasets/dataset.py`, `lightconvpoint/utils/transforms.py` | `data.keys` → `data.keys()` | became a method in PyG 2.4 |
 | POCO | `lightconvpoint/spatial/sampling/sampling_quantized.py` | `torch.zeros(n)` → `torch.zeros(n, device=data.pos.device)` | new PyG `voxel_grid` concatenates pos and batch → device mismatch |
+| ConvONet | `src/config.py`, `src/data/core.py` | `yaml.load(f)` → `yaml.load(f, Loader=yaml.FullLoader)` | PyYAML 6 requires a Loader |
+| ConvONet | `src/utils/{binvox_rw,voxels}.py`, `src/utils/libmesh/inside_mesh.py` | numpy aliases → builtins | numpy 1.24 |
+| ConvONet | `src/utils/libkdtree/pykdtree/kdtree.c` | regenerated from the repo's `kdtree.pyx` with Cython 0.29 | shipped generated C does not compile on Python 3.10 |
 | NeurCADRecon | `surface_reconstruction/train_surface_reconstruction.py` | add `euler_num = -1` before the GT check | repo bug: undefined when no GT mesh is given |
 
 ## Runner safety checks

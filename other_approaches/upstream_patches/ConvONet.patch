@@ -1,0 +1,127 @@
+diff --git a/src/config.py b/src/config.py
+index f8347a8..bf5836e 100644
+--- a/src/config.py
++++ b/src/config.py
+@@ -19,7 +19,7 @@ def load_config(path, default_path=None):
+     '''
+     # Load configuration from file itself
+     with open(path, 'r') as f:
+-        cfg_special = yaml.load(f)
++        cfg_special = yaml.load(f, Loader=yaml.FullLoader)
+ 
+     # Check if we should inherit from a config
+     inherit_from = cfg_special.get('inherit_from')
+@@ -30,7 +30,7 @@ def load_config(path, default_path=None):
+         cfg = load_config(inherit_from, default_path)
+     elif default_path is not None:
+         with open(default_path, 'r') as f:
+-            cfg = yaml.load(f)
++            cfg = yaml.load(f, Loader=yaml.FullLoader)
+     else:
+         cfg = dict()
+ 
+diff --git a/src/data/core.py b/src/data/core.py
+index bcd3747..99f23c4 100644
+--- a/src/data/core.py
++++ b/src/data/core.py
+@@ -68,7 +68,7 @@ class Shapes3dDataset(data.Dataset):
+ 
+         if os.path.exists(metadata_file):
+             with open(metadata_file, 'r') as f:
+-                self.metadata = yaml.load(f)
++                self.metadata = yaml.load(f, Loader=yaml.FullLoader)
+         else:
+             self.metadata = {
+                 c: {'id': c, 'name': 'n/a'} for c in categories
+diff --git a/src/utils/binvox_rw.py b/src/utils/binvox_rw.py
+index c9c11d6..b2a6327 100644
+--- a/src/utils/binvox_rw.py
++++ b/src/utils/binvox_rw.py
+@@ -142,7 +142,7 @@ def read_as_3d_array(fp, fix_coords=True):
+     # j -> y
+     # k -> z
+     values, counts = raw_data[::2], raw_data[1::2]
+-    data = np.repeat(values, counts).astype(np.bool)
++    data = np.repeat(values, counts).astype(bool)
+     data = data.reshape(dims)
+     if fix_coords:
+         # xzy to xyz TODO the right thing
+@@ -177,7 +177,7 @@ def read_as_coord_array(fp, fix_coords=True):
+     end_indices = np.cumsum(counts)
+     indices = np.concatenate(([0], end_indices[:-1])).astype(end_indices.dtype)
+ 
+-    values = values.astype(np.bool)
++    values = values.astype(bool)
+     indices = indices[values]
+     end_indices = end_indices[values]
+ 
+@@ -203,7 +203,7 @@ def read_as_coord_array(fp, fix_coords=True):
+     #return Voxels(data, dims, translate, scale, axis_order)
+     return Voxels(np.ascontiguousarray(data), dims, translate, scale, axis_order)
+ 
+-def dense_to_sparse(voxel_data, dtype=np.int):
++def dense_to_sparse(voxel_data, dtype=int):
+     """ From dense representation to sparse (coordinate) representation.
+     No coordinate reordering.
+     """
+@@ -211,14 +211,14 @@ def dense_to_sparse(voxel_data, dtype=np.int):
+         raise ValueError('voxel_data is wrong shape; should be 3D array.')
+     return np.asarray(np.nonzero(voxel_data), dtype)
+ 
+-def sparse_to_dense(voxel_data, dims, dtype=np.bool):
++def sparse_to_dense(voxel_data, dims, dtype=bool):
+     if voxel_data.ndim!=2 or voxel_data.shape[0]!=3:
+         raise ValueError('voxel_data is wrong shape; should be 3xN array.')
+     if np.isscalar(dims):
+         dims = [dims]*3
+     dims = np.atleast_2d(dims).T
+     # truncate to integers
+-    xyz = voxel_data.astype(np.int)
++    xyz = voxel_data.astype(int)
+     # discard voxels that fall outside dims
+     valid_ix = ~np.any((xyz < 0) | (xyz >= dims), 0)
+     xyz = xyz[:,valid_ix]
+diff --git a/src/utils/libmesh/inside_mesh.py b/src/utils/libmesh/inside_mesh.py
+index 29f6229..50fc4db 100644
+--- a/src/utils/libmesh/inside_mesh.py
++++ b/src/utils/libmesh/inside_mesh.py
+@@ -33,7 +33,7 @@ class MeshIntersector:
+         points = self.rescale(points)
+ 
+         # placeholder result with no hits we'll fill in later
+-        contains = np.zeros(len(points), dtype=np.bool)
++        contains = np.zeros(len(points), dtype=bool)
+ 
+         # cull points outside of the axis aligned bounding box
+         # this avoids running ray tests unless points are close
+@@ -127,7 +127,7 @@ class TriangleIntersector2d:
+         return point_indices, tri_indices
+ 
+     def check_triangles(self, points, triangles):
+-        contains = np.zeros(points.shape[0], dtype=np.bool)
++        contains = np.zeros(points.shape[0], dtype=bool)
+         A = triangles[:, :2] - triangles[:, 2:]
+         A = A.transpose([0, 2, 1])
+         y = points - triangles[:, 2]
+diff --git a/src/utils/voxels.py b/src/utils/voxels.py
+index bcb2ba6..6a17518 100644
+--- a/src/utils/voxels.py
++++ b/src/utils/voxels.py
+@@ -11,7 +11,7 @@ from src.common import make_3d_grid
+ class VoxelGrid:
+     def __init__(self, data, loc=(0., 0., 0.), scale=1):
+         assert(data.shape[0] == data.shape[1] == data.shape[2])
+-        data = np.asarray(data, dtype=np.bool)
++        data = np.asarray(data, dtype=bool)
+         loc = np.asarray(loc)
+         self.data = data
+         self.loc = loc
+@@ -196,7 +196,7 @@ class VoxelGrid:
+         i3 = i3[mask]
+ 
+         # Compute values, default value outside box is 0
+-        occ = np.zeros(points.shape[:-1], dtype=np.bool)
++        occ = np.zeros(points.shape[:-1], dtype=bool)
+         occ[mask] = self.data[i1, i2, i3]
+ 
+         return occ
