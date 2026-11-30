@@ -1,0 +1,30 @@
+diff --git a/logmap_alignment/align_patches.py b/logmap_alignment/align_patches.py
+index 197112e..654f779 100644
+--- a/logmap_alignment/align_patches.py
++++ b/logmap_alignment/align_patches.py
+@@ -116,12 +116,12 @@ def main(file):
+     predicted_neighborhood_indices = np.load(os.path.join(raw_predictions,"predicted_neighborhood_indices_{}.npy".format(file)))
+     full_errors = []
+     BATCH_SIZE = 64#512#16
+-    shared_predicted_map = RawArray('d',10000*(n_nearest_neighbors+1)*3)
+-    shared_predicted_map = np.frombuffer(shared_predicted_map, dtype=np.float64).reshape(10000, (n_nearest_neighbors+1), 3)
++    shared_predicted_map = RawArray('d',n_points*(n_nearest_neighbors+1)*3)
++    shared_predicted_map = np.frombuffer(shared_predicted_map, dtype=np.float64).reshape(n_points, (n_nearest_neighbors+1), 3)
+     np.copyto(shared_predicted_map, predicted_map)
+ 
+-    shared_predicted_neighborhood_indices =RawArray('i',10000*(n_nearest_neighbors+1))
+-    shared_predicted_neighborhood_indices = np.frombuffer(shared_predicted_neighborhood_indices, dtype=np.int32).reshape(10000, (n_nearest_neighbors+1))
++    shared_predicted_neighborhood_indices =RawArray('i',n_points*(n_nearest_neighbors+1))
++    shared_predicted_neighborhood_indices = np.frombuffer(shared_predicted_neighborhood_indices, dtype=np.int32).reshape(n_points, (n_nearest_neighbors+1))
+     np.copyto(shared_predicted_neighborhood_indices, predicted_neighborhood_indices)
+ 
+     manager = multiprocessing.Manager()
+@@ -134,7 +134,7 @@ def main(file):
+     jobs = []
+     start = time.time()
+     print('start:', file)
+-    with multiprocessing.Pool(64) as pool:
++    with multiprocessing.Pool(min(64, os.cpu_count())) as pool:  # patched: 64 hard-coded workers
+         corrected_maps = pool.map(functools.partial(align_patch_func,shared_predicted_map,shared_predicted_neighborhood_indices), range(n_points))
+         corrected_maps = np.array(corrected_maps)
+         np.save(os.path.join(res_path,'corrected_maps_{}.npy'.format(file)), corrected_maps)

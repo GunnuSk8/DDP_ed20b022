@@ -87,15 +87,19 @@ PY
       python "$REPO/scripts/baselines/siren_io.py" "$DATA/${SHAPE}_pts.xyz" "$WORK/logs/test/test.ply" "$OUT/$SHAPE.ply" ;;
     igr)
       # IGR (per shape). Repo conf with input_path replaced and html plots off; 100000 epochs = repo default;
-      # mesh extracted once at the last epoch at the repo default resolution 512.
+      # mesh extracted at the repo default resolution 512. run.py ignores plot_frequency and extracts a mesh at every
+      # checkpoint (checkpoint_frequency, default 1000), so checkpoint_frequency = 100000 -> meshes only at epoch 0
+      # and the final epoch (does not affect training). The final-epoch mesh is used.
       cd "$OA/neural_per_shape/IGR/code"
+      rm -rf "../exps/igr_$SHAPE"
       sed -e "s#input_path = .*#input_path = $DATA/${SHAPE}_pts.npy#" \
-          -e "s#plot_frequency = .*#plot_frequency = 100000#" -e "s#save_html = True#save_html = False#" \
+          -e "s#checkpoint_frequency = .*#checkpoint_frequency = 100000#" -e "s#save_html = True#save_html = False#" \
           reconstruction/setup.conf > "reconstruction/igr_$SHAPE.conf"
       # run.py joins './reconstruction/' + --conf, so the per-shape conf is written into that folder.
+      # Experiments are written to IGR/exps/ (home_dir = ..), not IGR/code/exps/.
       python reconstruction/run.py --conf "igr_$SHAPE.conf" --expname "igr_$SHAPE" --nepoch 100000 --gpu 0 \
         --points_batch 4096 &&
-      cp "$(ls -t exps/igr_$SHAPE/*/plots/*.ply | head -1)" "$OUT/$SHAPE.ply" ;;
+      cp ../exps/igr_$SHAPE/*/plots/igr_100000_igr_$SHAPE.ply "$OUT/$SHAPE.ply" ;;
     neurcadrecon)
       # NeurCADRecon (per shape). Run WITHOUT a ground-truth mesh: with GT present the repo keeps only the
       # iteration with the best Chamfer distance to the GT (uses the answer to pick the result).
@@ -161,14 +165,14 @@ PY
       # back to the input frame itself.
       D="$OA/neural_triangulation/DSE_Meshing"; C="$WORK/dse"
       mkdir -p "$C/data/test_data" &&
-      cp -r "$D/__init__.py" "$D/utils" "$D/logmap_estimation" "$D/logmap_alignment" "$D/triangle_selection" "$C/" &&
+      cp -r "$D/__init__.py" "$D/utils" "$D/train_logmap" "$D/logmap_estimation" "$D/logmap_alignment" "$D/triangle_selection" "$C/" &&
       ln -s "$D/data/pretrained_models" "$C/data/pretrained_models" &&
       cut -d' ' -f1-3 "$DATA/${SHAPE}_pts.xyz" > "$C/data/test_data/$SHAPE.xyz" &&
       cd "$C" &&
       python logmap_estimation/eval_network.py &&
       python logmap_alignment/align_patches.py &&
       python logmap_alignment/eval_align_meshes.py &&
-      python triangle_selection/select.py &&
+      python -c "import runpy; runpy.run_path('triangle_selection/select.py', run_name='__main__')" &&   # upstream script name shadows stdlib `select`; runpy avoids putting its dir first on sys.path
       cp "$C/data/test_data/select/final_mesh_$SHAPE.ply" "$OUT/$SHAPE.ply" ;;
     *) echo "not implemented: $METHOD"; return 3 ;;
   esac

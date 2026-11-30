@@ -68,6 +68,10 @@ Severity:
   `--points_batch 16384` crashes for clouds with fewer than 16384 points (`Cannot take a larger sample than population`).
   Suggest `min(points_batch, N)`. We pass `--points_batch 4096` (no code change).
 - Minor: `run.py` prepends `./reconstruction/` to `--conf`, so absolute config paths fail. Worth documenting.
+- `train.plot_frequency` in `setup.conf` is **never read**. `run.py` extracts a mesh at every
+  `train.checkpoint_frequency` (default 1000). With the default 100k epochs at resolution 512 that is about 100 full
+  mesh extractions per shape. Found because 6 meshes (epochs 0–5000) appeared although `plot_frequency` was set to
+  5000. Fix: use `plot_frequency` for `plot_shapes`.
 - Existing issues: "lewiner" matches somewhere in open issue #10 "Requirement section outdated"; probably the same
   root cause. Comment there rather than opening a duplicate.
 
@@ -146,7 +150,32 @@ Severity:
 - **Not a bug, worth documenting:** both scripts PCA-rotate and rescale the points, and the output meshes stay in that
   frame. We invert it with Point2CAD's own functions (`scripts/baselines/p2c_io.py`).
 - **How found:** running the README pipeline on our shapes. Each traceback in turn.
-- Patch: `upstream_patches/Point2CAD.patch` (a, b). Existing issues: not checked yet.
+- **(d) CPU runs impossible, although the README says "Running without a GPU is also very feasible":**
+  - `torch.load(pth_path)` has no `map_location`, so the CUDA-saved checkpoint fails on CPU. Fix:
+    `map_location=device`.
+  - ParseNet's `src/PointNet.py` `get_graph_feature` creates tensors on a hard-coded CUDA device
+    (`RuntimeError: No CUDA GPUs are available`). So the segmentation step needs a GPU; only `main.py` runs on CPU.
+- Patch: `upstream_patches/Point2CAD.patch` (a, b, d). Existing issues: not checked yet.
+
+## 12. DSE Meshing: input size hard-coded to 10,000 points + missing dependency (BUG)
+- Repo: github.com/mrakotosaon/dse-meshing @ 51bd45f
+- `logmap_alignment/align_patches.py` (lines ~119–124) allocates its shared arrays as `RawArray(..., 10000*...)` and
+  reshapes to `(10000, …)`, the size of the authors' test clouds. Any other point count crashes with
+  `could not broadcast input array from shape (6475,31,3) into shape (10000,31,3)`; a larger cloud also crashes.
+  `n_points` is already computed on the line above. Fix: use `n_points` instead of 10000.
+- Same file: `multiprocessing.Pool(64)` is hard-coded. On a 12-core / 3.6 GB machine that forks 64 workers.
+  Fix: `Pool(min(64, os.cpu_count()))` (does not change results).
+- `logmap_estimation/eval_network.py` and `logmap_alignment/*` import `sklearn.neighbors.KDTree`, but scikit-learn is
+  not in the README's install list (`ModuleNotFoundError: No module named 'sklearn'`).
+- `triangle_selection/select.py` **shadows the standard-library module `select`**. `python triangle_selection/select.py`
+  puts that folder first on `sys.path`, so `import numpy` → `platform` → `subprocess` → `import select` loads the
+  repo script instead of the stdlib module, and the import chain crashes
+  (`cannot import name 'float64' from 'numpy'`). Fix: rename the script (e.g. `select_triangles.py`). We run it via
+  `runpy.run_path` without modifying it.
+- Not a bug, worth documenting: every stage processes **all** `.xyz` files in the hard-coded `data/test_data/`.
+- **How found:** running the README pipeline on our 6,475-point fandisk. Missing modules found with
+  `check_imports.py`.
+- Patch: `upstream_patches/DSE_Meshing.patch`. Existing issues: not checked yet.
 
 ---
 

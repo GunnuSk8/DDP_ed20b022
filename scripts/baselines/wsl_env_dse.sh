@@ -10,7 +10,8 @@ source ~/miniforge3/etc/profile.d/conda.sh
 conda env list | grep -q "^dse " || mamba create -y -n dse --override-channels -c conda-forge python=3.7
 mamba install -y -n dse --override-channels -c conda-forge python=3.7 cudatoolkit=10.0 "cudnn=7.6" cmake
 conda activate dse
-pip install -q tensorflow-gpu==1.15.5 "numpy<1.19" scipy trimesh "protobuf<3.21"
+# scikit-learn: imported by logmap_estimation/ and logmap_alignment/ (KDTree) but not listed in the README
+pip install -q tensorflow-gpu==1.15.5 "numpy<1.19" scipy trimesh "protobuf<3.21" "scikit-learn<1.1"
 export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}"
 python -c "import tensorflow as tf; print('tf', tf.__version__, 'gpu', tf.test.is_gpu_available())" 2>&1 | grep -E "^tf |Error" | tail -3
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
