@@ -127,6 +127,27 @@ Severity:
 - **How found:** a bbox check of every output against the GT showed an offset of about 127.5 for NDC only.
 - Suggest documenting it in the README, or adding a `--normalize` flag and writing the output back in the input frame.
 
+## 11. Point2CAD: `generate_segmentation.py` cannot run as shipped (BUG ×3)
+- Repo: github.com/prs-eth/point2cad @ 81e15bf, file `point2cad/generate_segmentation.py`. The README says to run it
+  inside the ParseNet repo (github.com/Hippogriff/parsenet-codebase @ 223ed93).
+- **(a) Missing import:** `torch` is used (`torch.device`, `torch.load`, `torch.unique`, …) but never imported →
+  `NameError`. Fix: `import torch`.
+- **(b) Wrong import:** `from src.segment_utils import rotation_matrix_a_to_b`. ParseNet's `src/segment_utils.py` does
+  not define it (`ImportError`). Module-level definitions exist in `src/fitting_utils.py` and `src/utils.py`, and they
+  are the same as Point2CAD's own `utils.rotation_matrix_a_to_b` apart from formatting. Fix: import it from
+  `src.fitting_utils`.
+- **(c) `--with_normals` is unusable:**
+  - It is declared `type=bool`, so any non-empty string, including `False`, gives True (standard argparse pitfall).
+    Fix: `action="store_true"`.
+  - With normals, `np.loadtxt` returns 6 columns, but `normalize_points` applies a 3×3 PCA rotation to all columns,
+    so it cannot work. The normals would also need rotating.
+- **Missing dependency:** ParseNet's `src/` imports `lapsolver`, `lap`, `h5py`, `transforms3d` and `ipdb`. None are
+  in Point2CAD's `build/requirements.txt`. Found with `scripts/baselines/check_imports.py`.
+- **Not a bug, worth documenting:** both scripts PCA-rotate and rescale the points, and the output meshes stay in that
+  frame. We invert it with Point2CAD's own functions (`scripts/baselines/p2c_io.py`).
+- **How found:** running the README pipeline on our shapes. Each traceback in turn.
+- Patch: `upstream_patches/Point2CAD.patch` (a, b). Existing issues: not checked yet.
+
 ---
 
 ### Not bugs (our configuration choices, documented in SETUP_LOG.md)

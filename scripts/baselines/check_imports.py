@@ -19,6 +19,6 @@ for repo in map(Path, sys.argv[1:]):
                 mods |= {a.name.split('.')[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
                 mods.add(node.module.split('.')[0])
-    missing = sorted(m for m in mods - local - set(sys.stdlib_module_names)
+    missing = sorted(m for m in mods - local - set(getattr(sys, "stdlib_module_names", ()))
                      if importlib.util.find_spec(m) is None)
     print(f'{repo.name}: missing {missing}')

@@ -15,7 +15,10 @@ source ~/miniforge3/etc/profile.d/conda.sh
 
 case "$METHOD" in
   nksr) conda activate nn_nksr ;;
-  ppsurf|points2surf|poco|sap_optim|igr|siren|neurcadrecon|pointtrinet|ndc_undc|voromesh|nms|neuralpull|convonet) conda activate nn_torch2 ;;
+  ppsurf) conda activate pps ;;   # dedicated env (wsl_env_pps.sh); fails in the shared env
+  point2cad) conda activate p2c; export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}" ;;
+  dse) conda activate dse; export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}" ;;   # TF 1.15 + CUDA 10.0
+  points2surf|poco|sap_optim|igr|siren|neurcadrecon|pointtrinet|ndc_undc|voromesh|nms|neuralpull|convonet) conda activate nn_torch2 ;;
   *) echo "unknown method $METHOD"; exit 2 ;;
 esac
 
@@ -136,6 +139,37 @@ PY
       # ConvONet, pretrained object-level ShapeNet 3-plane model; see scripts/baselines/convonet_run.py for settings.
       cd "$OA/neural_feedforward/ConvONet"
       python "$REPO/scripts/baselines/convonet_run.py" "$DATA/${SHAPE}_pts.npy" "$OUT/$SHAPE.ply" ;;
+    point2cad)
+      # Point2CAD = ParseNet segmentation + Point2CAD surface fitting/topology (README pipeline). Steps:
+      # 10k-point subsample (ABC/ParseNet setting) -> Point2CAD's generate_segmentation.py run against the ParseNet
+      # repo code with the bundled parsenet_no_normals.pth (the README demo; its with-normals path is broken) ->
+      # labels on original coords -> main.py defaults (seed 2023) -> clipped mesh mapped back to our frame.
+      # Glue: scripts/baselines/p2c_io.py. Output = clipped surface patches (Point2CAD does not output a watertight mesh).
+      P2C="$OA/segment_based/Point2CAD/point2cad"; PN="$OA/segment_based/ParseNet"
+      cd "$P2C"
+      python "$REPO/scripts/baselines/p2c_io.py" prep "$DATA/${SHAPE}_pts.npy" "$WORK/sub.xyz" "$WORK/sub.npy" &&
+      PYTHONPATH="$PN" python generate_segmentation.py --path_in "$WORK/sub.xyz" &&
+      python "$REPO/scripts/baselines/p2c_io.py" label "$WORK/sub.npy" "$WORK/sub_prediction.xyzc" "$WORK/sub.xyzc" &&
+      cd .. &&   # README: main is run as a module from the repo root (python -m point2cad.main)
+      python -m point2cad.main --path_in "$WORK/sub.xyzc" --path_out "$WORK/out" &&
+      python "$REPO/scripts/baselines/p2c_io.py" post "$WORK/sub.npy" "$WORK/out/clipped/mesh.ply" "$OUT/$SHAPE.ply" ;;
+    dse)
+      # DSE Meshing, pretrained classifier + logmap networks; the README/run.sh 4-stage pipeline unchanged.
+      # Every stage processes ALL .xyz in <repo>/data/test_data (hard-coded, contains the authors' squirrel example),
+      # so each run uses a private copy of the code dirs with data/pretrained_models symlinked and only our shape.
+      # No global normalisation needed: RESIZE=True normalises every local patch (as in training); select.py scales
+      # back to the input frame itself.
+      D="$OA/neural_triangulation/DSE_Meshing"; C="$WORK/dse"
+      mkdir -p "$C/data/test_data" &&
+      cp -r "$D/__init__.py" "$D/utils" "$D/logmap_estimation" "$D/logmap_alignment" "$D/triangle_selection" "$C/" &&
+      ln -s "$D/data/pretrained_models" "$C/data/pretrained_models" &&
+      cut -d' ' -f1-3 "$DATA/${SHAPE}_pts.xyz" > "$C/data/test_data/$SHAPE.xyz" &&
+      cd "$C" &&
+      python logmap_estimation/eval_network.py &&
+      python logmap_alignment/align_patches.py &&
+      python logmap_alignment/eval_align_meshes.py &&
+      python triangle_selection/select.py &&
+      cp "$C/data/test_data/select/final_mesh_$SHAPE.ply" "$OUT/$SHAPE.ply" ;;
     *) echo "not implemented: $METHOD"; return 3 ;;
   esac
 }

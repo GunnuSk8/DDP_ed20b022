@@ -251,6 +251,12 @@ parameter. Each was confirmed by the error message it fixes.
 | ConvONet | `src/utils/libkdtree/pykdtree/kdtree.c` | regenerated from the repo's `kdtree.pyx` with Cython 0.29 | shipped generated C does not compile on Python 3.10 |
 | NeurCADRecon | `surface_reconstruction/train_surface_reconstruction.py` | add `euler_num = -1` before the GT check | repo bug: undefined when no GT mesh is given |
 
+## Measurement caveat (time / memory)
+- From 18:20 on 2026-11-30, environment builds and CPU-only test runs were done **in parallel** with the GPU batches
+  to save time. `peakGPU` is sampled for the whole card and wall time suffers from CPU contention, so **time and
+  memory numbers from these runs are not clean**. Mesh outputs are unaffected. For the final comparison table, the
+  time/memory figures must come from a separate run of each method on an otherwise idle machine.
+
 ## Runner safety checks
 - `run_batch.sh` copies `run_neural.sh` to `/tmp` before running, so editing the runner during a batch cannot
   corrupt the running copy (this happened once).
