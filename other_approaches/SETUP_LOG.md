@@ -1,0 +1,231 @@
+# Baseline setup log
+
+How every baseline in `other_approaches/` was made runnable on this laptop, what was decided and why,
+and what was verified. Written as the work was done (2026-11-30). Companion files:
+`SOURCES.md` (where each repo/weight came from), `../TESTING_STATUS.md` (one-line status per method).
+
+## System
+
+| Item | Value |
+|---|---|
+| OS | Windows 11 Home (10.0.26300) + WSL2 Ubuntu 22.04.5 (WSL 2.4.11) |
+| CPU / RAM | Ryzen 5 5600H (12 threads) / 7.3 GB |
+| GPU | GTX 1650 4 GB, driver 581.83 (CUDA 13.0 capable); CUDA toolkit 12.9 on Windows |
+| Disk | ~60 GB free on C: at start |
+| Toolchains | Visual Studio 2022 17.13, CMake 3.28, 7-Zip; WSL: gcc, cmake, git |
+| Constraint | No admin on Windows conda (`C:\anaconda3` is all-users) and no sudo in WSL (password-protected) → nothing was installed system-wide |
+
+## Phase 0 — base setup
+
+1. **WSL swap.** Created `C:\Users\Guneet Khalsa\.wslconfig` with `[wsl2] swap=8GB` (memory left at default 50% ≈ 3.6 GB).
+   Why: compiling CUDA/C++ extensions spawns several 1–2 GB compiler processes; default 1 GB swap leads to OOM kills.
+   Raising the memory limit instead would starve Windows on a 7.3 GB machine.
+   Verified: `free -h` in WSL shows Mem 3.6 GiB, Swap 8.0 GiB. Reverse: delete the file, `wsl --shutdown`.
+   Builds also use `MAX_JOBS=2`.
+2. **GPU in WSL.** `nvidia-smi` inside WSL shows the GTX 1650 → CUDA passthrough works, no extra install needed.
+3. **Miniforge in WSL** (no sudo needed): `~/miniforge3`, conda 26.9.4, mamba 2.9.0, `auto_activate=false`.
+   `sudo apt install` was not possible (needs the user's password), so WSL tools come from conda instead.
+4. **Normalised test inputs.** `scripts/baselines/normalize.py` (thesis_env) → `test_data/normalized/`.
+   Each mesh centred at the origin and scaled so the longest bbox side = 1 (fits [-0.5, 0.5]³).
+   Point cloud = mesh vertices + libigl per-vertex normals (same input as the thesis pipeline).
+   Files per shape: `<s>_gt.ply` (mesh), `<s>_pts.ply`, `<s>_pts.xyz` (x y z nx ny nz), `<s>_pts.npy`.
+
+   | Shape | Source | Vertices | Faces |
+   |---|---|---|---|
+   | bunny | Jacobson `stanford-bunny.obj` | 34,834 | 69,451 |
+   | fandisk | Jacobson `fandisk.obj` (sharp features) | 6,475 | 12,946 |
+   | cup34 | Famous noise-free `Cup34.ply` | 9,602 | 19,204 |
+
+5. **Outputs** go to `results/<method>/<shape>.*` (gitignored). Run scripts live in `scripts/baselines/` (committed).
+
+## Phase 1 — classical methods (Windows unless noted)
+
+### Screened Poisson — official exe
+- Downloaded `AdaptiveSolvers.x64.zip` (PoissonRecon v18.76, Kazhdan's site) → `classical/PoissonRecon/bin_win64/AdaptiveSolvers.x64/`.
+  No build needed. Contains `PoissonRecon.exe`, `SSDRecon.exe`, `SurfaceTrimmer.exe`, …
+- Command: `PoissonRecon.exe --in <s>_pts.ply --out results/screened_poisson_exe/<s>.ply --depth 9 --density`
+- Issue found: `SurfaceTrimmer --trim 7` produced **empty** meshes. Cause: density values on these shapes are only
+  4.4–7.3 (few input points), so a threshold of 7 removes almost everything. Decision: test shapes are closed, so
+  **no trimming**; the untrimmed Poisson surface is the result. Trimming should be revisited for open/partial data.
+- Result: OK on all 3 (1–2.4 s each).
+
+### Instant Meshes — official exe (remeshing/simplification baseline)
+- Downloaded `instant-meshes-windows.zip` → `simplification/InstantMeshes/bin_win64/Instant Meshes.exe`.
+- CLI flags read from `src/main.cpp`: `-r 6 -p 6` = triangle mesh (posy 6 is mapped to 3 internally), `-d` deterministic,
+  `-b` align to boundaries, `-v` target vertex count.
+- Command: `"Instant Meshes.exe" -r 6 -p 6 -d -b -v <25% of input verts> -o results/instant_meshes/<s>.obj <s>_gt.ply`
+- Result: OK on all 3 (<1 s), hits target vertex count within ~1%.
+
+### PolyFit — official Python wheel (no build)
+- GitHub release v1.6.0 ships `polyfit-1.6.0-cp310-cp310-win_amd64.whl` → installed into `thesis_env` (Python 3.10).
+  Verified on PolyFit's own `data/toy_data.bvg` (42 faces).
+- PolyFit needs **pre-extracted planar segments** (vg/bvg format; normally made in the Mapple GUI). Decision:
+  generate them automatically with iterative Open3D RANSAC (`segment_plane`, dist 0.005, ≥ max(50, N/200) points,
+  ≤ 100 planes), write a `.vg` file, then call `polyfit.reconstruct(..., SCIP, 0.43, 0.27, 0.3)` (paper defaults).
+  Implemented as `polyfit_ransac` in `scripts/baselines/run_classical.py`.
+- Result: fandisk OK (27 planes, 2.9 s), cup34 OK (44 planes, 104 s). **bunny: stopped after >11 min CPU** — a curved
+  shape gives 100 planes and a huge integer program. PolyFit is only meaningful for piecewise-planar (CAD-like) shapes.
+
+### Library methods — `scripts/baselines/run_classical.py` (thesis_env, nothing to install)
+Usage: `python scripts/baselines/run_classical.py <method|all> <shape> [--ratio 0.25]`
+
+| Method | Library call | Parameters (normalised units) |
+|---|---|---|
+| bpa_o3d | Open3D ball pivoting | radii = [1, 2, 4] × mean NN spacing |
+| poisson_o3d | Open3D Poisson | depth 9 |
+| alpha_o3d | Open3D alpha shape | alpha = 4 × mean NN spacing |
+| spsr_pml | pymeshlab screened Poisson | depth 9 |
+| bpa_pml | pymeshlab ball pivoting | defaults (auto radius) |
+| rimls_pml | pymeshlab RIMLS + marching cubes | resolution 200 |
+| apss_pml | pymeshlab APSS + marching cubes | resolution 200 |
+| polyfit_ransac | Open3D RANSAC → PolyFit | see above |
+| qem_pml | pymeshlab quadric edge collapse | target 25%, preserve boundary/normal/topology, planar quadric |
+| vertex_clustering_o3d | Open3D vertex clustering | voxel size bisected to ~25% vertices |
+| isotropic_remesh_pml | pymeshlab isotropic remeshing | target edge = 1% of bbox diagonal |
+
+Result: all OK on all 3 shapes (except PolyFit on bunny, above); each < 5 s.
+
+### Power Crust — built from source in WSL
+- `make` in `classical/PowerCrust` (WSL gcc). `powercrust` builds; the auxiliary `simplify` tool fails
+  (`powershape.C` uses pre-standard `<iostream.h>`) — not needed for reconstruction, left unfixed.
+- Input must be plain `x y z` (no normals); writes `pc.off` in the working directory.
+  Wrapper: `scripts/baselines/run_powercrust.sh` (WSL) → `results/powercrust/<s>.off`.
+- Result: OK on all 3 (1.9 s, 2.7 s, 12.5 s). Note: output vertices are power-diagram vertices, **not** the input points
+  (Power Crust does not interpolate).
+
+### Delaunay Sculpting (Shapehull) — `sculpt.exe`
+- 32-bit Qt4 **GUI-only** application (no command-line mode). Static dependency check: every imported DLL is either
+  bundled in the folder or the VC++ 2008 (VC90) runtime, which is present in WinSxS → it should start.
+- Decision: **not automated and not executed by me** (GUI, 2015-era unsigned binary). Run it manually: open
+  `sculpt.exe`, load an `.xyz` point file (examples in its `data/`), export the mesh.
+
+### Not done in Phase 1
+- Probabilistic Quadrics: header-only C++ library, no executable; QEM is already covered by pymeshlab. Skipped.
+- CGAL methods (Advancing Front / Scale-Space on whole cloud, BallMerge, VSA, RANSAC, Lindstrom–Turk): out of scope
+  (CGAL build is a separate TODO item).
+- Tight Cocone: binaries need an access request from Dey's page.
+
+## Phase 2 — neural methods (WSL)
+
+Runner: `scripts/baselines/run_neural.sh <method> <shape>` → `results/<method>/<shape>.*` + `.log`.
+It records wall time, peak RAM (`/usr/bin/time -v`) and peak GPU memory (`nvidia-smi` sampled every 250 ms,
+minus the idle baseline). All runs are on the normalised shapes.
+
+### Env `nn_torch2` (shared)
+- `scripts/baselines/wsl_env_nn_torch2.sh` + `wsl_env_nn_torch2_extras.sh`.
+- Python 3.10, **PyTorch 2.1.2 + CUDA 11.8**: chosen because prebuilt PyG wheels (torch-scatter/sparse/cluster)
+  exist for exactly this combination → nothing compiled. GPU visible from WSL (`torch.cuda.is_available() == True`).
+- Fixes needed (all recorded in the scripts):
+  - `numpy<2` — torch 2.1 is compiled against numpy 1.x; pip pulls numpy 2 otherwise.
+  - `setuptools<70` — pytorch-lightning 2.2 imports `pkg_resources`, removed from new setuptools.
+  - `torch_geometric==2.5.3` — PyG 2.8 needs `pyg-lib>=0.6` for `voxel_grid`, which has no torch-2.1 wheel.
+  - Extras found by scanning each repo's imports: pytorch3d 0.7.5 (official prebuilt wheel py310/cu118/pt210),
+    pyhocon, GPUtil, PyMCubes, point_cloud_utils, polyscope, meshio, ipdb, imageio, opencv-python-headless<4.11.
+
+### Env `nn_nksr` — NKSR built from source
+- The NKSR wheel index in its README (`nksr.huangjh.tech`) **no longer resolves**; PyPI `nksr` is an empty
+  0.0.0 placeholder. So NKSR was **compiled from `package/`** (`scripts/baselines/wsl_build_nksr.sh`):
+  torch 2.0.0+cu118, CUDA 11.8 toolkit from conda (`nvidia/label/cuda-11.8.0`, no sudo), `CUDA_HOME=$CONDA_PREFIX`,
+  `MAX_JOBS=2`, `TORCH_CUDA_ARCH_LIST=7.5` (GTX 1650 only → shorter build). 51 sources, ~35 min, used ~3 GB swap.
+- After the build: `open3d` needed at import time by its helper `pycg`; open3d pulls numpy 2 → re-pin `numpy<2`.
+- Run: `scripts/baselines/nksr_run.py` → `nksr.Reconstructor(device)` with the default kitchen-sink ("ks") model,
+  `detail_level=1.0`, input xyz + normals, `extract_dual_mesh(mise_iter=1)`.
+  (The library downloads the ks checkpoint to its cache itself; the same file is in `NKSR/checkpoints/ks.pth`.)
+- Result: OK on all 3 (5–11 s, ≤ 0.6 GB GPU).
+
+### NDC — UNDC on point clouds
+- Cython helper built in place: `python setup.py build_ext --inplace` (nn_torch2).
+- Official README command for point clouds: `main.py --test_input <pts.ply> --input_type pointcloud --method undc
+  --postprocessing --point_num 8192 --grid_size 128` (pretrained `weights/weights_undc_*`). UNDC is the variant that
+  accepts point clouds; NDC/NDCx need SDF/voxel grids. Inputs above 8192 points are sub-sampled by the code.
+- Result: OK on all 3 (56–94 s, peak GPU 2.9–3.9 GB — close to the 4 GB limit).
+
+### PointTriNet
+- Pretrained `saved_models/model_state_dict.pth` (in repo). Needed `meshio` (not in our env initially).
+- `python src/main_generate_mesh.py saved_models/model_state_dict.pth <pts.ply> --output <prefix>` → `<prefix>_pred_mesh.ply`.
+- Result: OK on all 3 (52–155 s, peak GPU up to 3.8 GB).
+
+### PPSurf — not working yet
+- `pps.py rec` with the pretrained 50NN model. Two fixes were needed to get it to run:
+  `--model.init_args.rec_batch_size 5000` (default 50000 → CUDA OOM on 4 GB; batch size does not change the result),
+  and points-only input (the model was trained without normals; a 6-column .xyz feeds normals as features).
+- Still fails: prints "No reconstruction" — the predicted occupancy never crosses 0, so marching cubes has nothing.
+  **It fails the same way on the repo's own bundled example** (`datasets/abc_minimal`), so the cause is this
+  environment (dependency versions), not our input. Next step: a dedicated env from the repo's `pps.yml`
+  (Python ≥3.11, conda pyg). Not done yet.
+
+### Shape As Points (optimisation-based)
+- No pretrained weights needed for the per-shape optimisation mode. Repo config `configs/optim_based/thingi.yaml`
+  copied per shape with only `data_path`, `out_dir` and `o3d_show=False` changed (grid 128, 1600 epochs = repo default).
+- Result: OK on all 3 (228–274 s, 0.45 GB GPU).
+
+### SIREN (per-shape SDF fit)
+- Input: 6-column `.xyz` (points + normals). README uses `--batch_size=250000`, but the dataset length is
+  `N // batch_size`, so any batch larger than the point count gives 0 iterations → crash. Batch set to **4096**
+  (≤ smallest shape, 6475 pts). Epochs 10000 → **1000** for the smoke test (to be raised for the final comparison).
+- Needed `scikit-video` (imported by `dataio.py`).
+- **Silent failure found**: `sdf_meshing.py` wraps marching cubes in `try: ... except: pass`; with new scikit-image
+  `marching_cubes_lewiner` no longer exists, so the first bunny run wrote an **empty mesh** and looked successful.
+  Patched to `marching_cubes` (see patches below) and the runner now marks 0-face meshes as FAIL.
+- Output mesh is in SIREN's own normalised frame, not the input frame — must be mapped back before metrics.
+
+### IGR (per-shape)
+- Repo `reconstruction/setup.conf` copied per shape with `input_path` → our `.npy` (xyz + normals), html plots off,
+  mesh resolution 512 → 256 (4 GB GPU). `run.py` prepends `./reconstruction/` to `--conf`, so the per-shape conf is
+  written into that folder. `--points_batch 16384` default > fandisk's 6475 points (sampling without replacement)
+  → **4096**. Epochs 100000 → **5000** for the smoke test.
+
+### NeurCADRecon (per-shape, CAD-oriented)
+- Needed `torchinfo`, `numba`, `tensorboardX`.
+- **Run without a ground-truth mesh**: when a GT mesh is present, the repo keeps the iteration with the lowest
+  Chamfer distance *to the GT*, i.e. it uses the answer to select its output. That is unfair against a method that
+  never sees the GT, so `--mesh_dir` points to an empty folder and `--output_any` saves meshes; the **final**
+  iteration is taken.
+- **Repo bug**: in that no-GT path `euler_num` is never assigned, so saving every mesh raised `NameError`, which the
+  repo catches and prints as "Could not generate mesh". This cost two full ~43-min runs. Patched by initialising
+  `euler_num = -1` (only used in the output filename).
+- ~43 min per shape (≈ 5000 iterations) on the GTX 1650, peak GPU 3.0–3.9 GB.
+
+### Points2Surf (pretrained, feed-forward)
+- Dataset folder built in its expected layout (`04_pts/<s>.xyz(.npy)`, `03_meshes/`, `testset.txt`) from our
+  points (xyz only; the vanilla model does not use normals).
+- Settings taken from the repo's own `experiments/eval_p2s_vanilla.sh`: checkpoint `--modelpostfix _model_149.pth`
+  (missing this first → "file not found"), grid 256, epsilon 3, certainty 13, sigma 5. Batch 501 → 100 (GPU memory).
+- Needed three API-drift patches (numpy aliases, scipy `n_jobs`, scikit-image marching cubes; see below).
+- ~11 min of network inference for fandisk (CPU kd-tree patch queries dominate).
+
+### POCO (pretrained, feed-forward)
+- Pretrained `ABC_3k_FKAConv_InterpAttentionKHeadsNet_None` (trained on Points2Surf-style ABC data) with the
+  README test command, `FamousTestNoiseFree` loader on our dataset folder, `--gen_resolution_global 256`.
+  `generate.py` writes next to the config, so the model folder is copied to a work dir per run.
+- Needed PyG 2.5 compatibility patches (see below). Fandisk: OK, 60 s, 3.9 GB GPU.
+
+### Neural-Pull
+- Original code is TensorFlow 1 (needs CUDA 10 / Python ≤3.7). The authors' official **PyTorch port**
+  (`NeuralPull-Pytorch`, commit f4645aa) is used instead; repo conf `confs/npull.conf` unchanged
+  (40000 iterations, batch 5000). Input: points only.
+
+### VoroMesh — deferred
+- Needs the CGAL-based `VoroMeshUtils` extension and a GT mesh for its pipeline → waits for the CGAL build.
+
+## Patches applied to third-party code
+
+All are mechanical API-compatibility changes for current library versions; none change an algorithm or a
+parameter. Each was confirmed by the error message it fixes.
+
+| Repo | File | Change | Why |
+|---|---|---|---|
+| IGR | `code/utils/plots.py` | `measure.marching_cubes_lewiner(` → `measure.marching_cubes(` | removed in scikit-image ≥0.19; same algorithm (Lewiner is the default method) and same return values |
+| SIREN | `sdf_meshing.py` | same | same; failure was silently swallowed → empty mesh |
+| Points2Surf | `source/sdf.py` | same | same |
+| Points2Surf, POCO | all `.py` | `np.int`/`np.float`/`np.bool` → `int`/`float`/`bool` | aliases removed in numpy 1.24; they were exactly the builtins |
+| Points2Surf | `source/sdf.py`, `source/base/point_cloud.py`, `source/base/evaluation.py` | `cKDTree.query(..., n_jobs=)` → `workers=` | keyword renamed in SciPy 1.6, removed in 1.9 |
+| POCO | `lightconvpoint/datasets/dataset.py`, `lightconvpoint/utils/transforms.py` | `data.keys` → `data.keys()` | became a method in PyG 2.4 |
+| POCO | `lightconvpoint/spatial/sampling/sampling_quantized.py` | `torch.zeros(n)` → `torch.zeros(n, device=data.pos.device)` | new PyG `voxel_grid` concatenates pos and batch → device mismatch |
+| NeurCADRecon | `surface_reconstruction/train_surface_reconstruction.py` | add `euler_num = -1` before the GT check | repo bug: undefined when no GT mesh is given |
+
+## Runner safety checks
+- `run_batch.sh` copies `run_neural.sh` to `/tmp` before running, so editing the runner during a batch cannot
+  corrupt the running copy (this happened once).
+- A run counts as **OK only if the output mesh has > 0 faces** (added after the SIREN empty-mesh case).
+  All earlier outputs were re-checked: every other result is non-empty.

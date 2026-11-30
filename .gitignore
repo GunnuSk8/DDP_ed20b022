@@ -3,3 +3,5 @@ test_data/
 test_data.tar.gz
 other_approaches/*
 !other_approaches/SOURCES.md
+!other_approaches/SETUP_LOG.md
+results/
