@@ -17,5 +17,6 @@ pip install -q torch==2.4.1 --index-url https://download.pytorch.org/whl/cu121
 pip install -q torch-cluster -f https://data.pyg.org/whl/torch-2.4.0+cu121.html
 pip install -q "torch_geometric==2.5.3" "pytorch-lightning>=2,<3" "numpy>=1,<2" "scikit-image<1" "scipy>=1,<2" \
   "pandas>=1,<2" "overrides>=7,<8" "pykdtree>=1,<2" "laspy>=2,<3" "pyglet>=1,<2" "rtree>=1,<2" scikit-learn-intelex \
-  openpyxl pillow tqdm intel-openmp "tensorboard>=2.14" "trimesh>=3.23" "pysdf>=0.1" "jsonargparse[signatures]>=4.7"
+  openpyxl pillow tqdm intel-openmp "tensorboard>=2.14" "trimesh>=3.23,<4" "pysdf>=0.1" "jsonargparse[signatures]>=4.7"
+# trimesh<4: PPSurf source/base/mesh.py calls remove_degenerate_faces/remove_duplicate_faces, removed in trimesh 4
 python -c "import torch, torch_geometric, torch_cluster, pytorch_lightning as pl, numpy; print('torch', torch.__version__, 'cuda', torch.cuda.is_available(), 'pyg', torch_geometric.__version__, 'pl', pl.__version__, 'numpy', numpy.__version__)"

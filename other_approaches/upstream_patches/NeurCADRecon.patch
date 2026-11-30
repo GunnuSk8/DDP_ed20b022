@@ -10,3 +10,18 @@ index 39c041c..ac87434 100644
                  if len(gt_path) != 0:
                      print('gt_path:', gt_path[0])
                      gt = trimesh.load(gt_path[0], process=False)
+diff --git a/utils/utils.py b/utils/utils.py
+index a67a05e..fecb4ed 100644
+--- a/utils/utils.py
++++ b/utils/utils.py
+@@ -1009,7 +1009,9 @@ def implicit2mesh(decoder, mods, grid_res, translate=[0., 0., 0.], scale=1, get_
+         #                                                        method='lewiner')  # method:'lewiner' or 'lorensen'
+         verts, faces = mcubes.marching_cubes(z, 0)
+ 
+-        verts = verts + np.array([grid_dict['xyz'][0][0], grid_dict['xyz'][1][0], grid_dict['xyz'][2][0]])
++        # patched: PyMCubes returns vertices in grid-INDEX units (unlike the commented skimage call, which had
++        # spacing=cell_width), so scale by the cell width before adding the grid origin
++        verts = verts * cell_width + np.array([grid_dict['xyz'][0][0], grid_dict['xyz'][1][0], grid_dict['xyz'][2][0]])
+         verts = verts * (1 / scale) - translate
+ 
+         if get_mesh:

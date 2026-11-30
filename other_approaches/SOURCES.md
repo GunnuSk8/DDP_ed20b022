@@ -2,7 +2,7 @@
 
 Everything in `other_approaches/` except this file is gitignored (third-party code, weights, several GB, mixed licences).
 Downloaded 2026-11-30. Repos are shallow clones (`git clone --depth 1`); the commit is the one checked out.
-Nothing has been installed or run. Each repo needs its own environment (see its README).
+Setup and runs since then: see `SETUP_LOG.md` (setup), `TESTING_STATUS.md` (what runs), `UPSTREAM_ISSUES.md` (repo bugs).
 
 ## Reconstruction
 
@@ -14,6 +14,7 @@ Nothing has been installed or run. Each repo needs its own environment (see its 
 | neural_per_shape/IGR | github.com/amosgropp/IGR | a2e43af | none stated | per-shape, none needed |
 | neural_per_shape/SIREN | github.com/vsitzmann/siren | 4df34ba | MIT | per-shape, none needed |
 | neural_per_shape/NeuralPull | github.com/mabaorui/NeuralPull | c093a52 | custom (LICENSE.md) | per-shape, none needed |
+| neural_per_shape/NeuralPull_Pytorch | github.com/mabaorui/NeuralPull-Pytorch (authors' official PyTorch port; **this is the one run**, original is TF1) | f4645aa | see repo | per-shape, none needed |
 | neural_per_shape/FCP | github.com/chenchao15/FCP | 312fb90 | MIT | **repo has no code yet (README + figure only)** |
 | neural_feedforward/ShapeAsPoints | github.com/autonomousvision/shape_as_points | a094733 | MIT | `pretrained/ours_{noise_005,noise_025,outlier_1x,3x,5x,7x}.pt` (from S3) |
 | neural_feedforward/Points2Surf | github.com/ErlerPhilipp/points2surf | 1ecb4e3 | MIT | `models/` (vanilla + max, from TU Wien) |
@@ -57,6 +58,15 @@ Nothing has been installed or run. Each repo needs its own environment (see its 
 | Lindstrom–Turk | CGAL `Surface_mesh_simplification` |
 | Vertex clustering | Open3D `simplify_vertex_clustering`; pymeshlab |
 | Isotropic remeshing | pymeshlab `meshing_isotropic_explicit_remeshing`; CGAL |
+
+## Binaries / wheels downloaded (not built)
+| What | Source | Used for |
+|---|---|---|
+| `AdaptiveSolvers.x64.zip` (PoissonRecon v18.76) | Kazhdan's site (cs.jhu.edu/~misha/Code/PoissonRecon) | Screened Poisson exe |
+| `instant-meshes-windows.zip` | github.com/wjakob/instant-meshes (README download link) | Instant Meshes exe |
+| `polyfit-1.6.0-cp310-cp310-win_amd64.whl` | github.com/LiangliangNan/PolyFit release v1.6.0 | PolyFit (thesis_env) |
+| `pymesh2-0.3-cp37-cp37m-linux_x86_64.whl` | github.com/PyMesh/PyMesh release v0.3 | Point2CAD env `p2c` (instead of building PyMesh) |
+| `tensorflow-gpu==1.15.5` + conda-forge `cudatoolkit=10.0`, `cudnn=7.6` | PyPI / conda-forge | DSE Meshing env `dse` |
 
 ## Not available
 - No code found: Lightweight Mesh Reconstruction (CVPR 2025), Primitive Assembly (ICCV 2023), STITCH, Simplifying Textured Meshes in the Wild (TOG 2025), Neural Progressive Meshes, NoKSR, NePM, SFSP-QEM, GNN-guided QEM, MPU, RBF, Zippering, Progressive Meshes.

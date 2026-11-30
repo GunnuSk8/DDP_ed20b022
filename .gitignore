@@ -6,4 +6,7 @@ other_approaches/*
 !other_approaches/SETUP_LOG.md
 results/
 !other_approaches/UPSTREAM_ISSUES.md
+!other_approaches/TESTING_STATUS.md
 !other_approaches/upstream_patches/
+cgal/
+cgal_build/

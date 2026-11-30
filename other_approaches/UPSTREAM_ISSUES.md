@@ -38,6 +38,24 @@ Severity:
   whether the paper's numbers used this selection or the final iteration.
 - Existing issues: none found (5 issues total in the repo, none related).
 
+### 1b. NeurCADRecon: exported meshes are in the wrong frame, scaled by 1/cell_width (BUG, SILENT)
+- File: `utils/utils.py`, `implicit2mesh()` (the function `train_surface_reconstruction.py` uses for every saved mesh).
+- **Symptom:** once 1a is fixed, the saved meshes are about 100–160× too large compared with the input points
+  (bbox offset / bbox diagonal = 89–161 on our three shapes). No error is raised.
+- **Cause:** the code moved from `skimage.measure.marching_cubes(..., spacing=(cell_width,)*3)` (still in the file,
+  commented out) to `mcubes.marching_cubes(z, 0)`. PyMCubes returns vertices in **grid-index units** and has no
+  `spacing` argument. The next line adds the grid origin (`verts + [x0, y0, z0]`) without first multiplying by
+  `cell_width`, which is already computed at the top of the function. The later `verts * (1/scale) - translate`
+  back-transform is correct, but it is applied to wrongly scaled vertices.
+- **Fix:** `verts = verts * cell_width + np.array([x0, y0, z0])`. The grid has equal spacing on all axes
+  (`get_3d_grid` uses `length/(res-1)` everywhere), so one scalar is correct. See `upstream_patches/NeurCADRecon.patch`.
+- **Verified:** after the fix, the offset on fandisk / cup34 / bunny is 0.005 / 0.001 / 0.002.
+- **How found:** `scripts/baselines/check_outputs.py` (compares each output bbox with the input points' bbox) flagged
+  NeurCADRecon only. Then I read `implicit2mesh` next to the commented-out skimage call.
+- **Question for the authors:** with a GT mesh, `eval_reconstruct_gt` is computed on this mesh. Ask whether it
+  normalises both meshes; if not, the GT-based Chamfer distance / mesh selection in this code path is also affected.
+  Not verified by us.
+
 ## 2. SIREN: marching-cubes failure silently produces an empty mesh (SILENT + COMPAT)
 - Repo: github.com/vsitzmann/siren @ 4df34ba
 - File: `sdf_meshing.py`, `convert_sdf_samples_to_ply`
@@ -103,11 +121,23 @@ Severity:
   (see `scripts/baselines/wsl_build_nksr.sh`).
 - Existing issues: not checked (rate limit). Likely already reported; search before filing.
 
-## 8. PPSurf: "No reconstruction" even on the bundled example (unconfirmed, do not file yet)
+## 8. PPSurf: unpinned `trimesh>=3.23` installs trimesh 4/5, which removed methods PPSurf calls (COMPAT)
 - Repo: github.com/cg-tuwien/ppsurf @ 0784bd0
-- In our shared env (torch 2.1, Python 3.10) it fails on its own `datasets/abc_minimal` example, so this is most
-  likely our environment and not their bug. We are retesting in a dedicated env built from their `pps.yml`. File
-  only if it still fails there.
+- **Symptom:** the network prediction finishes (11–22 min per shape on a GTX 1650), then mesh post-processing crashes:
+  `AttributeError: 'Trimesh' object has no attribute 'remove_degenerate_faces'`.
+  Call chain: `poco_model.py predict_step` → `poco_utils.export_mesh_and_refine_vertices_region_growing_v3` →
+  `source/base/mesh.py clean_simple_inplace`.
+- **Cause:** `requirements.txt` and `pps.yml` both specify `trimesh>=3.23`, so a fresh install gets trimesh 5.x.
+  `Trimesh.remove_degenerate_faces()` and `remove_duplicate_faces()` were deprecated in 3.x ("will be removed in
+  March 2024") and removed in 4.0.
+- **Fix, either:**
+  - pin `trimesh>=3.23,<4` (what we did; 3.23.5 works); or
+  - port `clean_simple_inplace` to the 4.x API: `mesh.update_faces(mesh.nondegenerate_faces())` and
+    `mesh.update_faces(mesh.unique_faces())`.
+- **How found:** smoke run in the dedicated `pps` env; traceback in `results/ppsurf/<shape>.log`.
+- The earlier "No reconstruction" failure in the shared env was our environment (CPU run hit a bfloat16 error),
+  not this bug.
+- Existing issues: not checked yet.
 
 ## 9. ConvONet: build + API-drift breakages (COMPAT)
 - Repo: github.com/autonomousvision/convolutional_occupancy_networks @ 838bea5
@@ -182,3 +212,9 @@ Severity:
 ### Not bugs (our configuration choices, documented in SETUP_LOG.md)
 - Smaller batch sizes and resolutions to fit a 4 GB GPU (PPSurf `rec_batch_size`, P2S batch 100, IGR/SIREN resolution).
 - P2S needs `--modelpostfix _model_149.pth`. This is in their `experiments/eval_p2s_vanilla.sh`; we missed it at first.
+- Point2CAD `--max_parallel_surfaces` defaults to 4 worker processes, each with its own CUDA context. On our 3.6 GB
+  WSL VM this filled 6.9 GB of swap and made no progress for 20 min. We use `1`. This is a resource setting, not a bug;
+  possibly worth a README note about memory.
+- Point2CAD / ParseNet on WSL: cuDNN 8 dlopens the unversioned `libcuda.so`, which on WSL exists only in
+  `/usr/lib/wsl/lib` (not in the ld cache) → `Could not load library libcudnn_cnn_infer.so.8 ... libcuda.so` and
+  abort (rc 134). We fix it by adding `/usr/lib/wsl/lib` to `LD_LIBRARY_PATH`. This is a WSL/NVIDIA issue, not the repo's.

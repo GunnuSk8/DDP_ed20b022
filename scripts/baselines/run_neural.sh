@@ -16,7 +16,7 @@ source ~/miniforge3/etc/profile.d/conda.sh
 case "$METHOD" in
   nksr) conda activate nn_nksr ;;
   ppsurf) conda activate pps ;;   # dedicated env (wsl_env_pps.sh); fails in the shared env
-  point2cad) conda activate p2c; export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}" ;;
+  point2cad) conda activate p2c; export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:/usr/lib/wsl/lib:${LD_LIBRARY_PATH:-}" ;;   # cuDNN 8 dlopens unversioned libcuda.so; on WSL it exists only in /usr/lib/wsl/lib
   dse) conda activate dse; export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}" ;;   # TF 1.15 + CUDA 10.0
   points2surf|poco|sap_optim|igr|siren|neurcadrecon|pointtrinet|ndc_undc|voromesh|nms|neuralpull|convonet) conda activate nn_torch2 ;;
   *) echo "unknown method $METHOD"; exit 2 ;;
@@ -34,14 +34,19 @@ make_p2s_dataset() {
 }
 
 run_method() {
+  # SMOKE=1 (env var): reduced iterations for per-shape optimisation methods, ONLY to verify that a pipeline runs.
+  # Default (unset) = repo/paper settings, to be used for the actual comparison.
+  if [ "${SMOKE:-0}" = 1 ]; then SIREN_EP=1000; IGR_EP=5000; NP_IT=5000; NCR_IT=1000
+  else SIREN_EP=10000; IGR_EP=100000; NP_IT=40000; NCR_IT=10000; fi
   case "$METHOD" in
     ppsurf)
       cd "$OA/neural_feedforward/PPSurf"
       # rec_batch_size lowered 50000 -> 5000 (query points per batch) to fit the 4 GB GPU; does not change the result
       # PPSurf 50nn was trained WITHOUT normals: a 6-column .xyz makes it use them as features -> empty output.
       # Use the PLY (trimesh loads vertices only = xyz).
+      # -type f: PPSurf writes <in>.ply/<in>.ply.ply, i.e. a DIRECTORY named *.ply holding the mesh
       python pps.py rec "$DATA/${SHAPE}_pts.ply" "$WORK/" --model.init_args.rec_batch_size 5000 &&
-      cp "$(find "$WORK" -name '*.ply' | head -1)" "$OUT/$SHAPE.ply" ;;
+      cp "$(find "$WORK" -type f -name '*.ply' | head -1)" "$OUT/$SHAPE.ply" ;;
     nksr)
       python "$REPO/scripts/baselines/nksr_run.py" "$DATA/${SHAPE}_pts.npy" "$OUT/$SHAPE.ply" \
         "$OA/neural_feedforward/NKSR/checkpoints/ks.pth" ;;
@@ -80,7 +85,7 @@ PY
       # Output is in SIREN's [-1,1] frame; siren_io.py maps it back to the input frame (exact inverse of dataio.PointCloud).
       cd "$OA/neural_per_shape/SIREN"
       python experiment_scripts/train_sdf.py --model_type=sine --point_cloud_path="$DATA/${SHAPE}_pts.xyz" \
-        --batch_size=4096 --num_epochs=10000 --epochs_til_ckpt=10000 --steps_til_summary=1000000 \
+        --batch_size=4096 --num_epochs=$SIREN_EP --epochs_til_ckpt=$SIREN_EP --steps_til_summary=1000000 \
         --logging_root="$WORK/logs" --experiment_name=sdf &&
       python experiment_scripts/test_sdf.py --checkpoint_path="$WORK/logs/sdf/checkpoints/model_final.pth" \
         --experiment_name=test --logging_root="$WORK/logs" --resolution=512 &&
@@ -93,13 +98,13 @@ PY
       cd "$OA/neural_per_shape/IGR/code"
       rm -rf "../exps/igr_$SHAPE"
       sed -e "s#input_path = .*#input_path = $DATA/${SHAPE}_pts.npy#" \
-          -e "s#checkpoint_frequency = .*#checkpoint_frequency = 100000#" -e "s#save_html = True#save_html = False#" \
+          -e "s#checkpoint_frequency = .*#checkpoint_frequency = $IGR_EP#" -e "s#save_html = True#save_html = False#" \
           reconstruction/setup.conf > "reconstruction/igr_$SHAPE.conf"
       # run.py joins './reconstruction/' + --conf, so the per-shape conf is written into that folder.
       # Experiments are written to IGR/exps/ (home_dir = ..), not IGR/code/exps/.
-      python reconstruction/run.py --conf "igr_$SHAPE.conf" --expname "igr_$SHAPE" --nepoch 100000 --gpu 0 \
+      python reconstruction/run.py --conf "igr_$SHAPE.conf" --expname "igr_$SHAPE" --nepoch $IGR_EP --gpu 0 \
         --points_batch 4096 &&
-      cp ../exps/igr_$SHAPE/*/plots/igr_100000_igr_$SHAPE.ply "$OUT/$SHAPE.ply" ;;
+      cp ../exps/igr_$SHAPE/*/plots/igr_${IGR_EP}_igr_$SHAPE.ply "$OUT/$SHAPE.ply" ;;
     neurcadrecon)
       # NeurCADRecon (per shape). Run WITHOUT a ground-truth mesh: with GT present the repo keeps only the
       # iteration with the best Chamfer distance to the GT (uses the answer to pick the result).
@@ -108,7 +113,7 @@ PY
       cp "$DATA/${SHAPE}_pts.ply" "$WORK/input/$SHAPE.ply"
       cd "$OA/sharp_cad/NeurCADRecon/surface_reconstruction"
       python train_surface_reconstruction.py --data_path "$WORK/input/$SHAPE.ply" --mesh_dir "$WORK/no_gt" \
-        --logdir "$WORK/log" --output_any &&
+        --logdir "$WORK/log" --output_any --n_samples $NCR_IT &&   # n_samples = iterations (default 10000)
       cp "$(ls "$WORK"/log/$SHAPE/result_meshes/*.ply | sort -t_ -k3 -n | tail -1)" "$OUT/$SHAPE.ply" ;;
     points2surf)
       # Points2Surf vanilla model (pretrained, points only). Its full_eval.py pipeline with the repo's
@@ -137,7 +142,8 @@ PY
       cd "$OA/neural_per_shape/NeuralPull_Pytorch"
       cp "$DATA/${SHAPE}_pts.ply" "data/np_$SHAPE.ply"
       rm -rf "outs/np_$SHAPE"
-      python run.py --gpu 0 --conf confs/npull.conf --dataname "np_$SHAPE" --dir "np_$SHAPE" &&
+      sed "s#maxiter = .*#maxiter = $NP_IT#" confs/npull.conf > "$WORK/npull.conf"   # 40000 = repo value
+      python run.py --gpu 0 --conf "$WORK/npull.conf" --dataname "np_$SHAPE" --dir "np_$SHAPE" &&
       cp "$(ls outs/np_$SHAPE/outputs/*.ply | sort | tail -1)" "$OUT/$SHAPE.ply" ;;
     convonet)
       # ConvONet, pretrained object-level ShapeNet 3-plane model; see scripts/baselines/convonet_run.py for settings.
@@ -155,7 +161,9 @@ PY
       PYTHONPATH="$PN" python generate_segmentation.py --path_in "$WORK/sub.xyz" &&
       python "$REPO/scripts/baselines/p2c_io.py" label "$WORK/sub.npy" "$WORK/sub_prediction.xyzc" "$WORK/sub.xyzc" &&
       cd .. &&   # README: main is run as a module from the repo root (python -m point2cad.main)
-      python -m point2cad.main --path_in "$WORK/sub.xyzc" --path_out "$WORK/out" &&
+      # --max_parallel_surfaces 1: default 4 spawns 4 CUDA worker processes -> swap thrash on the 3.6 GB WSL VM
+      # (observed: 6.9 GB swap, no progress for 20 min). Only the scheduling changes, not the fitting.
+      python -m point2cad.main --path_in "$WORK/sub.xyzc" --path_out "$WORK/out" --max_parallel_surfaces 1 &&
       python "$REPO/scripts/baselines/p2c_io.py" post "$WORK/sub.npy" "$WORK/out/clipped/mesh.ply" "$OUT/$SHAPE.ply" ;;
     dse)
       # DSE Meshing, pretrained classifier + logmap networks; the README/run.sh 4-stage pipeline unchanged.
@@ -182,8 +190,13 @@ GPULOG="$WORK/gpu.csv"
 nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -lms 250 > "$GPULOG" 2>/dev/null &
 GPUPID=$!
 GPU0=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
+# Anti-hang: hard wall-clock limit per run (SMOKE default 1 h; paper runs unlimited unless RUN_TIMEOUT is set,
+# IGR at 100k epochs takes ~13-15 h). rc 124 = killed by timeout. Unbuffered python so the log shows live progress.
+if [ "${SMOKE:-0}" = 1 ]; then TLIM="${RUN_TIMEOUT:-3600}"; else TLIM="${RUN_TIMEOUT:-0}"; fi
+export PYTHONUNBUFFERED=1
+rm -f "$OUT/$SHAPE".ply "$OUT/$SHAPE".obj   # never let a mesh from an earlier run count as this run's output
 t0=$(date +%s.%N)
-/usr/bin/time -v -o "$WORK/time.txt" bash -c "$(declare -f make_p2s_dataset run_method); METHOD='$METHOD' SHAPE='$SHAPE' REPO='$REPO' OA='$OA' DATA='$DATA' OUT='$OUT' WORK='$WORK' run_method" > "$LOG" 2>&1
+timeout -k 60 "$TLIM" /usr/bin/time -v -o "$WORK/time.txt" bash -c "$(declare -f make_p2s_dataset run_method); METHOD='$METHOD' SHAPE='$SHAPE' REPO='$REPO' OA='$OA' DATA='$DATA' OUT='$OUT' WORK='$WORK' run_method" > "$LOG" 2>&1
 rc=$?
 t1=$(date +%s.%N)
 kill $GPUPID 2>/dev/null; wait $GPUPID 2>/dev/null
@@ -194,6 +207,8 @@ secs=$(python3 -c "print(round($t1-$t0,1))")
 MESHF=$(ls "$OUT/$SHAPE".ply "$OUT/$SHAPE".obj 2>/dev/null | head -1)
 nf=$( [ -n "$MESHF" ] && python -c "import trimesh,sys; print(len(trimesh.load(sys.argv[1],process=False,force='mesh').faces))" "$MESHF" 2>/dev/null || echo 0)
 if [ $rc -eq 0 ] && [ "${nf:-0}" -gt 0 ]; then st=OK; else st=FAIL; fi
+[ "${SMOKE:-0}" = 1 ] && st="$st(smoke)"
+[ $rc -eq 124 ] || [ $rc -eq 137 ] && st="$st(TIMEOUT ${TLIM}s)"
 echo "$st $METHOD $SHAPE rc=$rc faces=${nf:-0} time=${secs}s peakRAM=${peak_ram}MB peakGPU=${peak_gpu}MB"
-[ $st = FAIL ] && grep -v -E "it/s|^[[:space:]]*$" "$LOG" | tail -6
+case $st in FAIL*) grep -v -E "it/s|^[[:space:]]*$" "$LOG" | tail -6;; esac
 exit 0

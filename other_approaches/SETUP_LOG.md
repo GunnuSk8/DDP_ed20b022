@@ -163,6 +163,10 @@ minus the idle baseline). All runs are on the normalised shapes.
 - README example (`datasets/abc_minimal`) on **CPU**: the network now runs through. It fails only at the very end
   because `configs/poco.yaml` sets `precision: 16-mixed`, which Lightning maps to bfloat16 on CPU (numpy cannot
   convert it). On GPU this is fp16, so the real runs are done on GPU (last GPU batch).
+- First GPU smoke run (2026-11-30): the prediction finished, then mesh cleanup crashed with
+  `'Trimesh' object has no attribute 'remove_degenerate_faces'`. `pps.yml` only says `trimesh>=3.23`, so pip had
+  installed trimesh 5.2.2, and that method was removed in trimesh 4. Pinned **`trimesh>=3.23,<4`** (3.23.5) in the env
+  and in `wsl_env_pps.sh`. This still satisfies the authors' constraint. See UPSTREAM_ISSUES §8.
 
 ### Shape As Points (optimisation-based)
 - No pretrained weights needed for the per-shape optimisation mode. Repo config `configs/optim_based/thingi.yaml`
@@ -202,6 +206,10 @@ minus the idle baseline). All runs are on the normalised shapes.
   repo catches and prints as "Could not generate mesh". This cost two full ~43-min runs. Patched by initialising
   `euler_num = -1` (only used in the output filename).
 - ~43 min per shape (≈ 5000 iterations) on the GTX 1650, peak GPU 3.0–3.9 GB.
+- **Second repo bug (silent):** with meshes finally written, the frame check showed them about 100–160× too large.
+  `utils.implicit2mesh` switched to PyMCubes, which returns vertices in grid-index units, but never multiplies by
+  `cell_width` (the old skimage call it replaced had `spacing=cell_width`). Patched to
+  `verts * cell_width + origin`. After the fix the bbox offset is 0.001–0.005 on all 3 shapes. See UPSTREAM_ISSUES §1b.
 
 ### Points2Surf (pretrained, feed-forward)
 - Dataset folder built in its expected layout (`04_pts/<s>.xyz(.npy)`, `03_meshes/`, `testset.txt`) from our
@@ -263,6 +271,15 @@ minus the idle baseline). All runs are on the normalised shapes.
 - Output = clipped surface patches; Point2CAD does not produce a watertight mesh.
 - Four fixes to `generate_segmentation.py` (UPSTREAM_ISSUES §11). ParseNet hard-codes CUDA, so segmentation needs
   the GPU (last GPU batch).
+- First GPU run aborted (rc 134): `Could not load library libcudnn_cnn_infer.so.8 ... libcuda.so: cannot open`.
+  cuDNN 8 dlopens the **unversioned** `libcuda.so`, which on WSL exists only in `/usr/lib/wsl/lib`; the ld cache only
+  lists `libcuda.so.1`. Fix: the runner puts `/usr/lib/wsl/lib` on `LD_LIBRARY_PATH` for this env.
+- Second run: `point2cad.main` defaults to `--max_parallel_surfaces 4`, i.e. 4 worker processes, each with its own
+  CUDA context. On the 3.6 GB WSL VM this used 6.9 GB of swap and made no progress for 20 min. Killed and re-run with
+  **`--max_parallel_surfaces 1`**: same fitting, only sequential. That run took 4–5.5 min per shape.
+- Frame check: median mesh↔points distance is 0.3–1.2 % of the bbox diagonal, so the back-transform is right. The
+  bbox is up to ~0.1 larger than the points because Point2CAD extends its fitted surfaces before clipping them.
+  That is the method's behaviour, not a frame error.
 
 ### DSE Meshing — env `dse` (TensorFlow 1.15)
 - `scripts/baselines/wsl_env_dse.sh`:
@@ -310,6 +327,8 @@ parameter. Each was confirmed by the error message it fixes.
 | Point2CAD | `point2cad/generate_segmentation.py` | add `import torch`; import `rotation_matrix_a_to_b` from `src.fitting_utils`; `torch.load(..., map_location=device)` | repo bugs (UPSTREAM_ISSUES §11) |
 | DSE Meshing | `logmap_alignment/align_patches.py` | hard-coded `10000` → `n_points`; `Pool(64)` → `Pool(min(64, os.cpu_count()))` | repo bugs (UPSTREAM_ISSUES §12) |
 | NeurCADRecon | `surface_reconstruction/train_surface_reconstruction.py` | add `euler_num = -1` before the GT check | repo bug: undefined when no GT mesh is given |
+| NeurCADRecon | `utils/utils.py` `implicit2mesh` | `verts + origin` → `verts * cell_width + origin` | repo bug: PyMCubes vertices are grid indices → mesh in wrong frame (UPSTREAM_ISSUES §1b) |
+| PPSurf (env, not code) | `pps` env | `trimesh>=3.23,<4` | trimesh 4 removed `remove_degenerate_faces` / `remove_duplicate_faces` (UPSTREAM_ISSUES §8) |
 
 ## Measurement caveat (time / memory)
 - From 18:20 on 2026-11-30, environment builds and CPU-only test runs were done **in parallel** with the GPU batches
@@ -322,3 +341,35 @@ parameter. Each was confirmed by the error message it fixes.
   corrupt the running copy (this happened once).
 - A run counts as **OK only if the output mesh has > 0 faces** (added after the SIREN empty-mesh case).
   All earlier outputs were re-checked: every other result is non-empty.
+- Before each run the old `results/<method>/<shape>.ply|obj` is deleted, so a mesh from an earlier run can never pass
+  as this run's output.
+- **Hard timeout per run** (`timeout -k 60`): smoke mode 1 h by default; paper settings unlimited unless `RUN_TIMEOUT`
+  is set. A killed run is reported as `FAIL...(TIMEOUT <s>)` and the batch continues.
+- `PYTHONUNBUFFERED=1`, so logs show live progress. Before this, IGR's log stayed empty for 40 min while it was working.
+- `scripts/baselines/check_outputs.py`: faces + (bbox offset / bbox diagonal) of every output against the input
+  points. Run it on every result; it caught the NeurCADRecon frame bug after the runs had already been marked "OK".
+- `scripts/baselines/watchdog.sh` (run alongside the batches). It prints a line on:
+  - every new result;
+  - **STALL**: all python processes < 5 % CPU (measured over the last interval, not the lifetime average) and GPU
+    < 5 % for 10 min;
+  - **MEMORY**: swap > 4 GB (the Point2CAD case, where the GPU still showed 100 %);
+  - **NOPROGRESS**: log unchanged for 20 min;
+  - **IDLE**: all batches have ended.
+
+  Laptop AC/battery changes were watched from the Windows side.
+- **Laptop on battery** = GPU power-capped (720 MHz, ~20 W instead of up to 1785 MHz), making runs ~3× slower (IGR
+  fandisk smoke 44 min). The battery also drained ~1.5 %/min. Long runs must be on AC.
+
+## Smoke verification (2026-11-30 / 12-01): does every pipeline run end to end?
+- Goal: check that each method runs and produces a sane mesh in the input frame, **not** to produce final numbers.
+  `SMOKE=1` (env var for `run_batch.sh` / `run_neural.sh`) shortens only the per-shape optimisation methods:
+
+  | Method | Smoke | Paper / repo default (used when `SMOKE` is unset) |
+  |---|---|---|
+  | SIREN | 1000 epochs | 10000 |
+  | IGR | 5000 epochs | 100000 |
+  | Neural-Pull | 5000 iterations | 40000 |
+  | NeurCADRecon | 1000 iterations | 10000 |
+
+  Every other method runs with exactly the same settings in both modes. Status lines carry `(smoke)`.
+- Results and status per method: see `other_approaches/TESTING_STATUS.md`.
