@@ -10,3 +10,6 @@ results/
 !other_approaches/upstream_patches/
 cgal/
 cgal_build/
+src/outputs/
+src/core/Cpp_Executables/tmp*/
+src/cpp/build/
