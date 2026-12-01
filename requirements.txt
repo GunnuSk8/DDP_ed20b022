@@ -4,9 +4,11 @@ networkx
 numpy
 open3d
 pymeshlab
-pyvista
+pyvista[jupyter]
 scikit-learn
 shapely
 triangle
 trimesh
 ipykernel
+meshio
+scipy
